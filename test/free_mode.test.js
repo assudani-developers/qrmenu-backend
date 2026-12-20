@@ -16,9 +16,7 @@ const call = async (method, url, body, token) => {
 };
 const signup = async (body) => {
   const email = `free${Date.now()}${Math.random().toString(36).slice(2, 6)}@test.io`;
-  const o = await call('POST', '/owner/send-email-otp', { email });
-  const v = await call('POST', '/owner/verify-email-otp', { email, code: o.devCode });
-  return call('POST', '/owner/signup', { ...body, email, emailToken: v.emailToken });
+  return call('POST', '/owner/signup', { ...body, email });
 };
 
 test.before(async () => {

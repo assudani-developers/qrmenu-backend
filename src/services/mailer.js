@@ -150,13 +150,11 @@ function wrapEmail(content, title = 'ScanPlate', preheader = '') {
 
 /* ---------------- 1. Verification OTP Email ---------------- */
 const OTP_TEXT = {
-  signup: ['Verify your email', 'Use this code to confirm your email and finish creating your ScanPlate account:'],
   reset: ['Reset your password / Instant sign-in', 'Use this 6-digit verification code to reset your password or sign in to your ScanPlate account:'],
-  login: ['Your sign-in code', 'Use this 6-digit code to finish signing in to ScanPlate:'],
   email: ['Confirm your new email', 'Use this code to confirm this as the new email for your ScanPlate account:'],
 };
-async function sendOtpEmail({ to, code, name = 'Restaurant Partner', purpose = 'signup' }) {
-  const [heading, lead] = OTP_TEXT[purpose] || OTP_TEXT.signup;
+async function sendOtpEmail({ to, code, name = 'Restaurant Partner', purpose = 'reset' }) {
+  const [heading, lead] = OTP_TEXT[purpose] || OTP_TEXT.reset;
   const content = `
     <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom: 20px; text-align: center;">
       <tr>

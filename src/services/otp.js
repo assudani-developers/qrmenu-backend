@@ -4,8 +4,6 @@
  * Mail goes through our own SMTP (free Gmail app password) — no SMS or third-party OTP service.
  */
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
-const { JWT_SECRET } = require('../middleware/auth');
 const mailer = require('./mailer');
 
 const TTL = 10 * 60 * 1000, RESEND = 45 * 1000, TRIES = 5;
@@ -50,10 +48,4 @@ function check(purpose, key, code) {
   return { ok: true };
 }
 
-/** Short-lived proof that an email was verified, handed back at sign-up (so the code is not re-sent). */
-const emailProof = (email) => jwt.sign({ kind: 'email-proof', email: cleanEmail(email) }, JWT_SECRET, { expiresIn: '30m' });
-function proofOk(token, email) {
-  try { const p = jwt.verify(String(token || ''), JWT_SECRET); return p.kind === 'email-proof' && p.email === cleanEmail(email); } catch (_) { return false; }
-}
-
-module.exports = { send, check, mask, cleanEmail, validEmail, emailProof, proofOk };
+module.exports = { send, check, mask, cleanEmail, validEmail };

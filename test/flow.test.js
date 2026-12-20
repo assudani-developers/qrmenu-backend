@@ -15,13 +15,11 @@ const call = async (method, url, body, token, headers = {}) => {
   return { status: r.status, ...(await r.json().catch(() => ({}))) };
 };
 
-/** Sign-up with the email-code step done (codes come back as devCode because mail is off in tests). */
+/** Sign-up needs no email code: a valid, unused email is enough. */
 let mails = 0;
 const signup = async (body) => {
   const email = body.email || `owner${++mails}.${Date.now()}@test.io`;
-  const o = await call('POST', '/owner/send-email-otp', { email });
-  const v = o.devCode ? await call('POST', '/owner/verify-email-otp', { email, code: o.devCode }) : {};
-  return call('POST', '/owner/signup', { ...body, email, emailToken: v.emailToken });
+  return call('POST', '/owner/signup', { ...body, email });
 };
 
 test.before(async () => {
@@ -316,8 +314,12 @@ test('profile: name, owner and phone are fixed; email + password change; tenants
   const ev = await call('POST', '/owner/account/email/verify', { email: 'x@y.com', code: ec.devCode }, growth.token);
   assert.equal(ev.restaurant.email, 'x@y.com');
   assert.equal(ev.restaurant.emailVerified, true);
-  // sign-up refuses an email that was not verified
-  assert.equal((await call('POST', '/owner/signup', { name: 'NoProof', ownerName: 'Nia', phone: '9333333331', password: 'secret1', plan: 'growth', email: 'np@test.io' })).status, 422);
+  // sign-up needs no email code, but still refuses a bad email and starts unverified
+  assert.equal((await call('POST', '/owner/signup', { name: 'BadMail', ownerName: 'Nia', phone: '9333333332', password: 'secret1', plan: 'growth', email: 'not-an-email' })).status, 422);
+  const np = await call('POST', '/owner/signup', { name: 'NoProof', ownerName: 'Nia', phone: '9333333331', password: 'secret1', plan: 'growth', email: 'np@test.io' });
+  assert.equal(np.success, true);
+  assert.equal(np.restaurant.emailVerified, false);
+  assert.ok([401, 404].includes((await call('POST', '/owner/send-email-otp', { email: 'z@test.io' })).status)); // the old code step is gone
   // forgot password by mobile number: code to the account email, then a new password signs in
   const fp = await call('POST', '/owner/forgot-password', { login: '9111111111' });
   assert.match(fp.sentTo, /@y\.com$/);

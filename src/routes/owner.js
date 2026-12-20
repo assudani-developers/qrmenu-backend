@@ -103,24 +103,6 @@ const sent = (res, r, email, extra = {}) => {
   res.json({ success: true, sentTo: OTP.mask(email), ...(r.devCode ? { devCode: r.devCode } : {}), ...extra });
 };
 
-/** Sign-up step: send a code to the email the owner typed. */
-router.post('/send-email-otp', authLimiter, async (req, res) => {
-  const { email, name } = req.body || {};
-  if (!OTP.validEmail(email)) return bad(res, 'Enter a valid email address');
-  const e = OTP.cleanEmail(email);
-  if (inMemoryData.restaurants.some((x) => x.email === e)) return bad(res, 'This email is already used by another restaurant. Sign in instead.', 409);
-  sent(res, await OTP.send('signup', e, e, name), e);
-});
-
-/** Sign-up step: check the code; returns a proof the sign-up call must carry. */
-router.post('/verify-email-otp', authLimiter, (req, res) => {
-  const { email, code } = req.body || {};
-  const e = OTP.cleanEmail(email);
-  const c = OTP.check('signup', e, code);
-  if (!c.ok) return bad(res, c.error, 400);
-  res.json({ success: true, verified: true, emailToken: OTP.emailProof(e) });
-});
-
 /** Forgot password / OTP login: code goes to the email on the account (found by mobile number or email). */
 router.post('/forgot-password', authLimiter, async (req, res) => {
   const { login, email } = req.body || {};
@@ -159,7 +141,7 @@ router.post('/reset-password', authLimiter, (req, res) => {
 });
 
 router.post('/signup', (req, res) => {
-  const { name, ownerName, phone, password, city, plan, cuisine, couponCode, email, emailToken, startTrial } = req.body || {};
+  const { name, ownerName, phone, password, city, plan, cuisine, couponCode, email, startTrial } = req.body || {};
   const settings = inMemoryData.adminConfig.settings;
   if (!settings.signupsOpen) return bad(res, 'Signups are temporarily closed', 403);
   if (!name || String(name).trim().length < 2) return bad(res, 'Enter your restaurant name');
@@ -169,7 +151,6 @@ router.post('/signup', (req, res) => {
   if (!/^[6-9]\d{9}$/.test(cleanPhone)) return bad(res, 'Enter a valid 10-digit Indian mobile number', 422);
   if (!password || String(password).length < 6) return bad(res, 'Password must be at least 6 characters');
   if (!OTP.validEmail(email)) return bad(res, 'Enter a valid email address', 422);
-  if (!OTP.proofOk(emailToken, email)) return bad(res, 'Verify your email with the 6-digit code first', 422);
   if (inMemoryData.restaurants.some((x) => x.email === OTP.cleanEmail(email))) return bad(res, 'This email is already used by another restaurant. Sign in instead.', 409);
   if (!S.FREE_MODE && !S.getPlans()[plan]) return bad(res, 'Choose a plan');
   if (inMemoryData.restaurants.some((r) => String(r.phone || '').replace(/\D/g, '') === cleanPhone)) {
@@ -199,7 +180,7 @@ router.post('/signup', (req, res) => {
     S.findCoupon(couponCode).used += 1;
     r.subscription.trialEndsAt = new Date(new Date(r.subscription.trialEndsAt).getTime() + price.extraTrialDays * S.DAY).toISOString();
   }
-  r.emailVerified = true;
+  r.emailVerified = false;
   recordActivity(
     'restaurant',
     'New signup',
