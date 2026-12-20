@@ -6,6 +6,11 @@ const crypto = require('crypto');
 const { inMemoryData, persistDb, rebuildIndexes } = require('../db');
 
 const TRIAL_DAYS = 7;
+/**
+ * FREE MODE (default ON): ScanPlate is completely free. Every restaurant gets every feature, every plan costs ₹0,
+ * there is no trial, no expiry and no payment. Set FREE_MODE=0 to bring back paid plans later.
+ */
+const FREE_MODE = process.env.FREE_MODE !== '0';
 const DAY = 24 * 3600 * 1000;
 
 /** Public base URL where customer menus are hosted (the Next.js app). */
@@ -111,11 +116,11 @@ const SEED_CATALOG = [
   { key: 'reservations', label: 'Table bookings from your menu', group: 'Business', type: 'bool' },
   { key: 'menuScheduling', label: 'Timed sections (breakfast, lunch…)', group: 'Business', type: 'bool' },
   { key: 'inventory', label: 'Stock tracking & low-stock alerts', group: 'Business', type: 'bool' },
-  { key: 'removeBranding', label: 'No “Powered by QR Menu Pro”', group: 'Brand', type: 'bool' },
+  { key: 'removeBranding', label: 'No “Powered by ScanPlate”', group: 'Brand', type: 'bool' },
   { key: 'prioritySupport', label: 'Priority phone support', group: 'Brand', type: 'bool' },
 ];
 
-const SEED_SETTINGS = { trialDays: 7, trialEnabled: true, maintenanceMode: false, signupsOpen: true, appPaymentLinks: true, brandName: 'QR Menu Pro' };
+const SEED_SETTINGS = { trialDays: 7, trialEnabled: true, maintenanceMode: false, signupsOpen: true, appPaymentLinks: true, brandName: 'ScanPlate' };
 
 /* ---------- database-backed catalogue (the only runtime source) ---------- */
 let seeded = false;
@@ -179,7 +184,16 @@ function seedCatalogue() {
   if (!Array.isArray(c.featureCatalog) || !c.featureCatalog.length || c.featureCatalog.some((f) => f.key === 'aiScansPerMonth')) c.featureCatalog = JSON.parse(JSON.stringify(SEED_CATALOG));
   c.settings = { ...SEED_SETTINGS, ...(c.settings || {}) };
   c.adminUpiId = c.adminUpiId || process.env.ADMIN_UPI_ID || '';
-  c.payeeName = c.payeeName || c.settings.brandName || 'QR Menu Pro';
+  c.payeeName = c.payeeName || c.settings.brandName || 'ScanPlate';
+  if (FREE_MODE) {
+    // everything is free: ₹0 on every plan, no trial, no in-app payment links, ScanPlate branding everywhere
+    for (const p of Object.values(c.plans)) p.price = 0;
+    c.settings.trialEnabled = false;
+    c.settings.appPaymentLinks = false;
+    if (!c.settings.brandName || /qr\s*menu/i.test(c.settings.brandName)) c.settings.brandName = 'ScanPlate';
+    if (/qr\s*menu/i.test(c.payeeName)) c.payeeName = 'ScanPlate';
+    for (const f of c.featureCatalog || []) if (f.key === 'removeBranding') f.label = 'No “Powered by ScanPlate”';
+  }
 }
 
 function ensureCollections() {
@@ -196,6 +210,14 @@ function ensureCollections() {
 }
 
 /** Upgrade legacy restaurant rows to the SaaS shape (idempotent). */
+/** Default tables for a new restaurant: Table 1 … Table 15 (never more than the plan allows). */
+const DEFAULT_TABLE_COUNT = 15;
+const OLD_SAMPLE_TABLES = 'Table 1|Table 2|Table 3|Table 4';
+function defaultTables(maxTables) {
+  const n = Math.min(DEFAULT_TABLE_COUNT, Number(maxTables) || 0);
+  return Array.from({ length: n }, (_, i) => `Table ${i + 1}`);
+}
+
 function migrateRestaurant(r) {
   if (!r.subscription) {
     r.subscription = {
@@ -220,7 +242,13 @@ function migrateRestaurant(r) {
   r.notifications = r.notifications || [];
   r.orderSeq = r.orderSeq || 0;
   r.email = r.email || '';
+  delete r.twoStep; // two-step sign-in was removed: password alone signs in
   r.tables = r.tables || [];
+  // old sign-ups got 4 sample tables; every restaurant now starts with 15 (capped by the plan)
+  if (r.tables.join('|') === OLD_SAMPLE_TABLES) {
+    const max = ((getPlans()[(r.subscription && r.subscription.plan) || r.plan] || {}).features || {}).maxTables || 0;
+    if (max > 4) r.tables = defaultTables(max);
+  }
   r.social = { instagram: '', facebook: '', whatsapp: '', website: '', maps: '', ...(r.social || {}) };
   for (const k of ['address', 'openingHours', 'fssai', 'gstin', 'about']) r[k] = r[k] || '';
   r.prefs = { orderSound: true, receiptAnimation: true, autoAccept: false, ...(r.prefs || {}) };
@@ -247,6 +275,10 @@ function migrateAll() {
 /** Compute live subscription state (trial / active / grace_period / expired). */
 function subscriptionState(r) {
   const s = r.subscription;
+  if (FREE_MODE) {
+    const top = getPlans()[planOrder().slice(-1)[0]];
+    return { plan: top.id, status: 'active', endsAt: null, daysLeft: 9999, inGrace: false, graceDaysLeft: 0, features: top.features, planName: 'Free', free: true };
+  }
   const now = Date.now();
   let status = s.status;
   let endsAt = null;
@@ -346,7 +378,7 @@ function createRestaurant({ name, ownerName, phone, city, plan = 'growth', passw
     scanLog: [],
     joinedDate: new Date(now).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
     createdAt: new Date(now).toISOString(),
-    tables: (getPlans()[chosen].features.maxTables || 0) > 0 ? ['Table 1', 'Table 2', 'Table 3', 'Table 4'] : [],
+    tables: defaultTables(getPlans()[chosen].features.maxTables),
     categories: [],
     items: [],
     subscription: {
@@ -357,6 +389,11 @@ function createRestaurant({ name, ownerName, phone, city, plan = 'growth', passw
       paidUntil: null,
     },
   };
+  if (FREE_MODE) {
+    const top = planOrder().slice(-1)[0];
+    r.subscription = { plan: top, status: 'active', trialStartedAt: null, trialEndsAt: null, paidUntil: null, free: true };
+    r.tables = defaultTables(getPlans()[top].features.maxTables);
+  }
   if (password) r.owner = hashPassword(password);
   migrateRestaurant(r);
   inMemoryData.restaurants.unshift(r);
@@ -403,7 +440,7 @@ function priceWithCoupon(planId, code) {
 }
 
 module.exports = {
-  TRIAL_DAYS, DAY, PLAN_ORDER, planOrder, catalog, templates, qrThemes, templateById, qrThemeById, requiredPlanFor, planBlocked, templateList, DEFAULT_THEME, getPlans, migrateAll, migrateRestaurant, subscriptionState, seedCatalogue,
+  FREE_MODE, TRIAL_DAYS, DAY, PLAN_ORDER, planOrder, catalog, templates, qrThemes, templateById, qrThemeById, requiredPlanFor, planBlocked, templateList, DEFAULT_THEME, getPlans, migrateAll, migrateRestaurant, subscriptionState, seedCatalogue,
   SEED_PLANS, SEED_TEMPLATES, SEED_QR_THEMES, SEED_CATALOG,
   isMenuLive, slugify, uniqueSlug, uniqueShortId, publicLinks, menuBaseUrl, createRestaurant,
   hashPassword, verifyPassword, findCoupon, priceWithCoupon,

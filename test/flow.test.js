@@ -323,15 +323,6 @@ test('profile: name, owner and phone are fixed; email + password change; tenants
   assert.match(fp.sentTo, /@y\.com$/);
   assert.equal((await call('POST', '/owner/reset-password', { login: '9111111111', code: fp.devCode, password: 'secret1' })).success, true);
   assert.equal((await call('POST', '/owner/reset-password', { login: '9111111111', code: fp.devCode, password: 'secret1' })).status, 400); // code is single-use
-  // two-step sign-in
-  const ts = await call('POST', '/owner/account/two-step', { on: true }, growth.token);
-  assert.ok(ts.needCode);
-  assert.equal((await call('POST', '/owner/account/two-step', { on: true, code: ts.devCode }, growth.token)).restaurant.twoStep, true);
-  const l1 = await call('POST', '/owner/login', { phone: '9111111111', password: 'secret1' });
-  assert.ok(l1.twoStep && l1.challenge && !l1.token);
-  const l2 = await call('POST', '/owner/login/verify', { challenge: l1.challenge, code: l1.devCode });
-  assert.ok(l2.token);
-  assert.equal((await call('POST', '/owner/account/two-step', { on: false }, l2.token)).restaurant.twoStep, false);
   assert.equal((await call('POST', '/owner/account/password', { current: 'nope', next: 'abcdef' }, growth.token)).status, 403);
   assert.ok((await call('POST', '/owner/account/password', { current: 'secret1', next: 'abcdef' }, growth.token)).success);
   assert.ok((await call('POST', '/owner/login', { phone: '9111111111', password: 'abcdef' })).success);

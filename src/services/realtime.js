@@ -57,7 +57,7 @@ module.exports = {
   init,
   toRestaurant: (rid, ev, data) => {
     emit(`rest:${rid}`, ev, data);
-    if (ev === 'service:new' && data && data.call) push.toRestaurant(rid, { title: `${data.call.table || 'A table'} · ${data.call.label || 'needs you'}`, body: 'Tap to open', url: './', tag: 'call' });
+    // (the bell entry made by S.notify already sends the phone push, so no second push here)
   },
   toAdmin: (ev, data) => emit('admin', ev, data),
   orderNew(r, o) {

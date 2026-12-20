@@ -13,6 +13,7 @@ const S = require('./saas');
 const mailer = require('./mailer');
 
 async function scanAndSendSubscriptionAlerts() {
+  if (S.FREE_MODE) return; // ScanPlate is free: no expiry, no renewal emails
   const restaurants = inMemoryData.restaurants || [];
   const todayStr = new Date().toISOString().slice(0, 10); // e.g. "2026-11-23"
 

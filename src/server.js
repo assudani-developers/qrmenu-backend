@@ -136,7 +136,7 @@ if (process.env.NODE_ENV !== 'test') {
       console.warn(`\n⚠️  [Server Warning] Port ${PORT} is occupied.`);
       console.log(`🔄 [Server] Auto-binding to fallback port ${fallbackPort}...`);
       server.listen(fallbackPort, '0.0.0.0', () => {
-        console.log(`✅ [Server] Autonomous QR Menu Backend running on port ${fallbackPort}`);
+        console.log(`✅ [Server] ScanPlate Backend running on port ${fallbackPort}`);
         console.log(`🩺 [Server] Health Check available at http://localhost:${fallbackPort}/api/health`);
       });
     } else {
@@ -145,7 +145,7 @@ if (process.env.NODE_ENV !== 'test') {
   });
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Server] Autonomous QR Menu Backend running on port ${PORT}`);
+    console.log(`[Server] ScanPlate Backend running on port ${PORT}`);
     console.log(`[Server] Health Check available at http://localhost:${PORT}/api/health`);
   });
 }

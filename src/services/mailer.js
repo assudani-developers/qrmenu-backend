@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Email Service for QR Menu Pro (Assudani Developers)
+ * Email Service for ScanPlate (Assudani Developers)
  * Free Gmail SMTP setup via Google App Passwords
  * Default Sender: assudanigroup@gmail.com
  */
@@ -8,7 +8,7 @@
 const nodemailer = require('nodemailer');
 
 const SENDER_EMAIL = () => (process.env.SMTP_USER || 'assudanigroup@gmail.com').trim();
-const SENDER_NAME = () => (process.env.SMTP_NAME || 'QR Menu Pro · Assudani Developers').trim();
+const SENDER_NAME = () => (process.env.SMTP_NAME || 'ScanPlate · Assudani Developers').trim();
 const SENDER_PASS = () => (process.env.SMTP_PASS || '').replace(/\s+/g, '');
 
 let transporter = null;
@@ -67,7 +67,7 @@ async function sendMail({ to, subject, html, text }) {
 }
 
 /* ---------------- HTML Email Base Template (Clean Light Theme) ---------------- */
-function wrapEmail(content, title = 'QR Menu Pro', preheader = '') {
+function wrapEmail(content, title = 'ScanPlate', preheader = '') {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -135,7 +135,7 @@ function wrapEmail(content, title = 'QR Menu Pro', preheader = '') {
                 Founder, Assudani Developers · <a href="mailto:assudanigroup@gmail.com" style="color: #d97706; text-decoration: none; font-weight: 700;">assudanigroup@gmail.com</a>
               </p>
               <p style="margin: 0; font-size: 11px; color: #94a3b8;">
-                &copy; ${new Date().getFullYear()} QR Menu Pro. Ultra-reliable offline-first digital menu and kitchen platform.
+                &copy; ${new Date().getFullYear()} ScanPlate. Ultra-reliable offline-first digital menu and kitchen platform.
               </p>
             </td>
           </tr>
@@ -150,11 +150,10 @@ function wrapEmail(content, title = 'QR Menu Pro', preheader = '') {
 
 /* ---------------- 1. Verification OTP Email ---------------- */
 const OTP_TEXT = {
-  signup: ['Verify your email', 'Use this code to confirm your email and finish creating your QR Menu Pro account:'],
-  reset: ['Reset your password / Instant sign-in', 'Use this 6-digit verification code to reset your password or sign in to your QR Menu Pro account:'],
-  login: ['Your sign-in code', 'Use this 6-digit code to finish signing in to QR Menu Pro:'],
-  email: ['Confirm your new email', 'Use this code to confirm this as the new email for your QR Menu Pro account:'],
-  twostep: ['Turn on two-step sign-in', 'Use this code to switch on two-step sign-in for your QR Menu Pro account:'],
+  signup: ['Verify your email', 'Use this code to confirm your email and finish creating your ScanPlate account:'],
+  reset: ['Reset your password / Instant sign-in', 'Use this 6-digit verification code to reset your password or sign in to your ScanPlate account:'],
+  login: ['Your sign-in code', 'Use this 6-digit code to finish signing in to ScanPlate:'],
+  email: ['Confirm your new email', 'Use this code to confirm this as the new email for your ScanPlate account:'],
 };
 async function sendOtpEmail({ to, code, name = 'Restaurant Partner', purpose = 'signup' }) {
   const [heading, lead] = OTP_TEXT[purpose] || OTP_TEXT.signup;
@@ -196,8 +195,8 @@ async function sendOtpEmail({ to, code, name = 'Restaurant Partner', purpose = '
 
   return sendMail({
     to,
-    subject: `${code} is your QR Menu Pro code`,
-    html: wrapEmail(content, heading, `${code} is your QR Menu Pro verification code. Valid for 10 minutes.`),
+    subject: `${code} is your ScanPlate code`,
+    html: wrapEmail(content, heading, `${code} is your ScanPlate verification code. Valid for 10 minutes.`),
   });
 }
 
@@ -374,8 +373,8 @@ async function sendExpiryAlertEmail({
 
   return sendMail({
     to,
-    subject: `⚠️ Important: ${restaurantName} QR Menu expires ${timeText}`,
-    html: wrapEmail(content, 'Subscription Expiry Alert', `Your QR Menu Pro access for ${restaurantName} ends ${timeText}.`),
+    subject: `⚠️ Important: ${restaurantName} ScanPlate access ends ${timeText}`,
+    html: wrapEmail(content, 'Subscription Expiry Alert', `Your ScanPlate access for ${restaurantName} ends ${timeText}.`),
   });
 }
 
@@ -457,7 +456,7 @@ async function sendTestEmail({ to = 'piyushassudani96@gmail.com' } = {}) {
       Hello <strong>Piyush Assudani</strong>,
     </p>
     <p style="font-size: 14px; color: #c7c2d6; line-height: 1.7; margin: 0 0 24px 0;">
-      Yeh test email confirm karta hai ki aapka <strong>QR Menu Pro</strong> automated mailing infrastructure successfully connect ho chuka hai. Free Google App Password configuration ke sath ab aapke platform se har event par automatic luxury branded emails deliver honge.
+      Yeh test email confirm karta hai ki aapka <strong>ScanPlate</strong> automated mailing infrastructure successfully connect ho chuka hai. Free Google App Password configuration ke sath ab aapke platform se har event par automatic luxury branded emails deliver honge.
     </p>
 
     <!-- Configuration Details Card -->
@@ -511,7 +510,7 @@ async function sendTestEmail({ to = 'piyushassudani96@gmail.com' } = {}) {
       <tr>
         <td align="center">
           <a href="https://qrmenu-website-three.vercel.app" style="display: inline-block; background: linear-gradient(135deg, #E2C792 0%, #C8A96E 100%); color: #161224; font-weight: 800; font-size: 15px; padding: 14px 34px; border-radius: 14px; text-decoration: none; box-shadow: 0 10px 25px rgba(200, 169, 110, 0.4); text-transform: uppercase; letter-spacing: 0.5px;">
-            Visit QR Menu Pro Live &rarr;
+            Visit ScanPlate Live &rarr;
           </a>
         </td>
       </tr>
@@ -524,8 +523,8 @@ async function sendTestEmail({ to = 'piyushassudani96@gmail.com' } = {}) {
 
   return sendMail({
     to,
-    subject: `🚀 [Verified] QR Menu Pro Email System Active · Assudani Developers`,
-    html: wrapEmail(content, 'QR Menu Pro Email System Active', 'Official verification test email from QR Menu Pro · Assudani Developers'),
+    subject: `🚀 [Verified] ScanPlate Email System Active · Assudani Developers`,
+    html: wrapEmail(content, 'ScanPlate Email System Active', 'Official verification test email from ScanPlate · Assudani Developers'),
   });
 }
 

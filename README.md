@@ -1,6 +1,6 @@
-# QR Menu Pro - Backend API Server
+# ScanPlate - Backend API Server
 
-High-performance, multi-tenant backend server for QR Menu Pro restaurant operating system.
+High-performance, multi-tenant backend server for ScanPlate restaurant operating system.
 
 ## Features
 - **Multi-Tenant Architecture**: Complete tenant isolation for restaurants, menus, orders, and KOT.

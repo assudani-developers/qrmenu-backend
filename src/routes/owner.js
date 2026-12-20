@@ -34,9 +34,9 @@ function ownerAuth(req, res, next) {
 function summary(r) {
   const sub = S.subscriptionState(r);
   const plans = S.getPlans();
-  const pendingPayment = inMemoryData.payments.find((p) => p.restaurantId === r.id && p.status === 'pending');
+  const pendingPayment = S.FREE_MODE ? null : inMemoryData.payments.find((p) => p.restaurantId === r.id && p.status === 'pending');
   return {
-    id: r.id, name: r.name, ownerName: r.ownerName, email: r.email, emailVerified: !!r.emailVerified, twoStep: !!r.twoStep, taxPercent: r.taxPercent || 0, phone: r.phone, city: r.city, cuisine: r.cuisine,
+    id: r.id, name: r.name, ownerName: r.ownerName, email: r.email, emailVerified: !!r.emailVerified, taxPercent: r.taxPercent || 0, phone: r.phone, city: r.city, cuisine: r.cuisine,
     tagline: r.tagline, address: r.address, openingHours: r.openingHours, fssai: r.fssai, gstin: r.gstin, about: r.about, social: r.social, prefs: r.prefs,
     slug: r.slug, shortId: r.shortId, upiId: r.upiId, googleReviewUrl: r.googleReviewUrl,
     tables: r.tables, categories: r.categories, items: r.items, theme: r.theme, isActive: r.isActive, store: r.store, categorySchedule: r.categorySchedule,
@@ -56,8 +56,8 @@ function catalogue() {
   return {
     featureCatalog: S.catalog(), planOrder: S.planOrder(), plans: Object.values(S.getPlans()),
     templates: S.templates(), qrThemes: S.qrThemes(),
-    trialEnabled: c.settings.trialEnabled, trialDays: c.settings.trialDays, appPaymentLinks: c.settings.appPaymentLinks !== false,
-    brandName: c.settings.brandName || 'QR Menu Pro', websiteUrl: S.menuBaseUrl(),
+    trialEnabled: c.settings.trialEnabled, trialDays: c.settings.trialDays, appPaymentLinks: !S.FREE_MODE && c.settings.appPaymentLinks !== false, freeMode: S.FREE_MODE,
+    brandName: c.settings.brandName || 'ScanPlate', websiteUrl: S.menuBaseUrl(),
     support: { phone: c.adminPhone, email: c.supportEmail },
   };
 }
@@ -87,7 +87,7 @@ router.post('/check-phone', authLimiter, (req, res) => {
   return res.json({ success: true, available: true, message: 'Number is available' });
 });
 
-/* ---------- email codes (verify at sign-up, forgot password, two-step sign-in) ---------- */
+/* ---------- email codes (verify at sign-up, forgot password) ---------- */
 const OTP = require('../services/otp');
 const findByLogin = (id) => {
   const v = String(id || '').trim().toLowerCase();
@@ -158,22 +158,6 @@ router.post('/reset-password', authLimiter, (req, res) => {
   res.json({ success: true, token: generateToken({ role: 'owner', restaurantId: r.id }), restaurant: summary(r) });
 });
 
-/** Two-step sign-in, second step. */
-router.post('/login/verify', authLimiter, (req, res) => {
-  const rid = OTP.challengeRid((req.body || {}).challenge);
-  const r = rid && inMemoryData.restaurants.find((x) => x.id === rid);
-  if (!r) return bad(res, 'This sign-in expired. Enter your password again.', 401);
-  const c = OTP.check('login', r.id, (req.body || {}).code);
-  if (!c.ok) return bad(res, c.error, 400);
-  res.json({ success: true, token: generateToken({ role: 'owner', restaurantId: r.id }), restaurant: summary(r) });
-});
-router.post('/login/resend', authLimiter, async (req, res) => {
-  const rid = OTP.challengeRid((req.body || {}).challenge);
-  const r = rid && inMemoryData.restaurants.find((x) => x.id === rid);
-  if (!r) return bad(res, 'This sign-in expired. Enter your password again.', 401);
-  sent(res, await OTP.send('login', r.id, r.email, r.ownerName), r.email);
-});
-
 router.post('/signup', (req, res) => {
   const { name, ownerName, phone, password, city, plan, cuisine, couponCode, email, emailToken, startTrial } = req.body || {};
   const settings = inMemoryData.adminConfig.settings;
@@ -187,13 +171,13 @@ router.post('/signup', (req, res) => {
   if (!OTP.validEmail(email)) return bad(res, 'Enter a valid email address', 422);
   if (!OTP.proofOk(emailToken, email)) return bad(res, 'Verify your email with the 6-digit code first', 422);
   if (inMemoryData.restaurants.some((x) => x.email === OTP.cleanEmail(email))) return bad(res, 'This email is already used by another restaurant. Sign in instead.', 409);
-  if (!S.getPlans()[plan]) return bad(res, 'Choose a plan');
+  if (!S.FREE_MODE && !S.getPlans()[plan]) return bad(res, 'Choose a plan');
   if (inMemoryData.restaurants.some((r) => String(r.phone || '').replace(/\D/g, '') === cleanPhone)) {
     return bad(res, 'This mobile number is already registered. Please sign in.', 409);
   }
-  const shouldStartTrial = startTrial !== false;
+  const shouldStartTrial = S.FREE_MODE || startTrial !== false;
   let price = null;
-  if (couponCode) {
+  if (couponCode && !S.FREE_MODE) {
     price = S.priceWithCoupon(plan, couponCode);
     if (!price.ok) return bad(res, price.error);
     if (shouldStartTrial && !(price.coupon && price.coupon.type === 'trial_days')) {
@@ -207,7 +191,7 @@ router.post('/signup', (req, res) => {
     email,
     password,
     city,
-    plan,
+    plan: S.getPlans()[plan] ? plan : S.planOrder().slice(-1)[0],
     cuisine,
     startTrial: shouldStartTrial,
   });
@@ -219,7 +203,9 @@ router.post('/signup', (req, res) => {
   recordActivity(
     'restaurant',
     'New signup',
-    shouldStartTrial
+    S.FREE_MODE
+      ? `${r.name} joined ScanPlate (free).`
+      : shouldStartTrial
       ? `${r.name} joined on the ${S.getPlans()[r.subscription.plan].name} trial.`
       : `${r.name} joined on ${S.getPlans()[r.subscription.plan].name} (pending direct payment).`
   );
@@ -227,7 +213,9 @@ router.post('/signup', (req, res) => {
   RT.toAdmin('restaurant:new', { id: r.id, name: r.name });
   require('../services/push').toAdmins({
     title: 'New restaurant signed up',
-    body: shouldStartTrial
+    body: S.FREE_MODE
+      ? `${r.name} · ${r.city || ''} · Free`
+      : shouldStartTrial
       ? `${r.name} · ${r.city || ''} · ${S.getPlans()[r.subscription.plan].name} trial`
       : `${r.name} · ${r.city || ''} · ${S.getPlans()[r.subscription.plan].name} (awaiting payment)`,
     url: '/dashboard/restaurants',
@@ -236,7 +224,7 @@ router.post('/signup', (req, res) => {
     success: true,
     token: generateToken({ role: 'owner', restaurantId: r.id }),
     restaurant: summary(r),
-    needsPayment: !shouldStartTrial,
+    needsPayment: S.FREE_MODE ? false : !shouldStartTrial,
   });
 });
 
@@ -245,13 +233,6 @@ router.post('/login', (req, res) => {
   const clean = String(phone || '').replace(/\s/g, '');
   const r = inMemoryData.restaurants.find((x) => x.owner && String(x.phone).replace(/\s/g, '') === clean);
   if (!r || !S.verifyPassword(password, r.owner)) return bad(res, 'Wrong mobile number or password', 401);
-  if (r.twoStep && r.email) {
-    return (async () => {
-      const m = await OTP.send('login', r.id, r.email, r.ownerName);
-      if (!m.ok && !m.wait) return bad(res, m.error || 'Could not send the sign-in code', 502);
-      res.json({ success: true, twoStep: true, challenge: OTP.challenge(r.id), sentTo: OTP.mask(r.email), ...(m.devCode ? { devCode: m.devCode } : {}) });
-    })();
-  }
   return res.json({ success: true, token: generateToken({ role: 'owner', restaurantId: r.id }), restaurant: summary(r) });
 });
 
@@ -596,6 +577,7 @@ router.get('/subscription', (req, res) => {
 
 /** Switch plan while on trial (free) – keeps the remaining trial days. */
 router.post('/subscription/switch-trial-plan', (req, res) => {
+  if (S.FREE_MODE) return res.json({ success: true, restaurant: summary(req.rest) });
   const r = req.rest;
   const { plan } = req.body || {};
   if (!S.getPlans()[plan]) return bad(res, 'Unknown plan');
@@ -610,6 +592,7 @@ router.post('/subscription/switch-trial-plan', (req, res) => {
  * checkout link, the website shows the bill, takes the UPI payment + reference, and the admin verifies it.
  */
 router.post('/subscription/checkout-link', (req, res) => {
+  if (S.FREE_MODE) return bad(res, 'ScanPlate is completely free right now. There is nothing to pay.');
   const r = req.rest;
   const plan = (req.body || {}).plan || r.subscription.plan;
   if (!S.getPlans()[plan]) return bad(res, 'Unknown plan');
@@ -779,23 +762,31 @@ router.post('/account/email/verify', authLimiter, (req, res) => {
   persistDb();
   res.json({ success: true, restaurant: summary(r) });
 });
-/** Two-step sign-in on/off. Turning it on needs a code from the account email (proves the inbox works). */
-router.post('/account/two-step', authLimiter, async (req, res) => {
-  const r = req.rest; const { on, code } = req.body || {};
-  if (!on) { r.twoStep = false; persistDb(); return res.json({ success: true, restaurant: summary(r) }); }
-  if (!r.email) return bad(res, 'Add an email first', 409);
-  if (!code) return sent(res, await OTP.send('twostep', r.id, r.email, r.ownerName), r.email, { needCode: true });
-  const c = OTP.check('twostep', r.id, code);
-  if (!c.ok) return bad(res, c.error, 400);
-  r.twoStep = true; r.emailVerified = true;
-  persistDb();
-  res.json({ success: true, restaurant: summary(r) });
-});
 router.post('/account/password', (req, res) => {
   const { current, next } = req.body || {};
   if (!S.verifyPassword(current, req.rest.owner)) return bad(res, 'Current password is wrong', 403);
   if (!next || String(next).length < 6) return bad(res, 'New password must be at least 6 characters');
   req.rest.owner = S.hashPassword(next);
+  persistDb();
+  res.json({ success: true });
+});
+
+/**
+ * Delete account (Google Play requirement): the owner confirms with their password, then the restaurant, its menu,
+ * orders, guest feedback and checkout links are permanently removed and the public menu stops working.
+ */
+router.post('/account/delete', (req, res) => {
+  const r = req.rest;
+  const { password } = req.body || {};
+  if (!S.verifyPassword(password, r.owner)) return bad(res, 'Password is wrong', 403);
+  const id = r.id;
+  inMemoryData.restaurants = inMemoryData.restaurants.filter((x) => x.id !== id);
+  for (const k of ['orders', 'feedbacks', 'checkouts']) {
+    if (Array.isArray(inMemoryData[k])) inMemoryData[k] = inMemoryData[k].filter((x) => x.restaurantId !== id);
+  }
+  if (Array.isArray(inMemoryData.pushSubs)) inMemoryData.pushSubs = inMemoryData.pushSubs.filter((x) => x.who !== `rest:${id}`);
+  rebuildIndexes();
+  recordActivity('restaurant', 'Account deleted', `${r.name} deleted their account from the app.`);
   persistDb();
   res.json({ success: true });
 });

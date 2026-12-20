@@ -37,7 +37,7 @@ router.get('/menu/:slug', (req, res) => {
   const f0 = sub.features;
   const tpl = S.effectiveTemplate(r, sub.features); // a lower plan shows its own design; the saved choice comes back on upgrade
   const theme = { ...r.theme, template: tpl.id, qrTheme: S.effectiveQrTheme(r, sub.features), coverUrl: f0.coverImage ? r.theme.coverUrl : '', announcement: f0.announcement ? r.theme.announcement : '' };
-  const brand = { name: inMemoryData.adminConfig.settings.brandName || 'QR Menu Pro', url: S.menuBaseUrl() };
+  const brand = { name: inMemoryData.adminConfig.settings.brandName || 'ScanPlate', url: S.menuBaseUrl() };
   const base = {
     id: r.id, name: r.name, tagline: r.tagline, slug: r.slug, shortId: r.shortId, city: r.city, phone: r.phone, theme, live, status: sub.status,
     cuisine: r.cuisine, address: r.address, openingHours: r.openingHours, about: r.about, fssai: r.fssai, template: tpl, brand,
@@ -201,25 +201,28 @@ router.post('/feedback', orderLimiter, (req, res) => {
   if (!(n >= 1 && n <= 5)) return bad(res, 'Rating must be 1 to 5');
   const fb = { id: `fb_${Date.now().toString(36)}`, restaurantId: r.id, customerName: String(name || '').trim().slice(0, 60) || 'Guest', phone: String(phone || '').slice(0, 15), tableNumber: tableNumber || '', rating: n, message: String(message || '').slice(0, 500), createdAt: new Date().toISOString() };
   inMemoryData.feedbacks.unshift(fb);
-  if (n <= 3) S.notify(r, { type: 'feedback', title: `${n}★ private feedback`, body: fb.message || 'No comment left', data: { feedbackId: fb.id } });
+  // every guest rating and message lands in the owner's bell, not just the low ones
+  const who = [fb.tableNumber, fb.customerName !== 'Guest' ? fb.customerName : ''].filter(Boolean).join(' · ');
+  S.notify(r, { type: 'feedback', title: `${'★'.repeat(n)} ${n <= 3 ? 'Guest complaint' : 'Guest feedback'}${who ? ` · ${who}` : ''}`, body: fb.message || 'No comment left', data: { feedbackId: fb.id, rating: n } });
   persistDb();
   res.status(201).json({ success: true, googleReviewUrl: r.googleReviewUrl || null });
 });
 
 /** Guest at a table: call a waiter, ask for the bill, or ask for water. Arrives on the owner's phone instantly. */
-const CALL_TYPES = { waiter: 'Calling a waiter', bill: 'Asking for the bill', water: 'Asking for water', cleaning: 'Table needs cleaning' };
+const CALL_TYPES = { waiter: 'Calling a waiter', bill: 'Asking for the bill', water: 'Asking for water', cleaning: 'Table needs cleaning', message: 'Guest message' };
 router.post('/service-calls', orderLimiter, (req, res) => {
   const { slug, table, type = 'waiter', note } = req.body || {};
   const r = resolve(String(slug || ''));
   if (!r) return bad(res, 'Restaurant not found', 404);
   if (!S.isMenuLive(r) || !S.subscriptionState(r).features.serviceCalls) return bad(res, 'This restaurant does not take table requests', 403);
   if (!CALL_TYPES[type]) return bad(res, 'Unknown request');
+  if (type === 'message' && !String(note || '').trim()) return bad(res, 'Write a message for the staff');
   const t = String(table || '').trim();
   if (!t || (r.tables.length && !r.tables.includes(t))) return bad(res, 'Scan the QR on your table to call the staff');
   // de-duplicate: same table + type within 2 minutes just refreshes the existing call
-  const dup = r.serviceCalls.find((c) => c.status === 'open' && c.table === t && c.type === type && Date.now() - new Date(c.createdAt).getTime() < 120000);
+  const dup = type !== 'message' && r.serviceCalls.find((c) => c.status === 'open' && c.table === t && c.type === type && Date.now() - new Date(c.createdAt).getTime() < 120000);
   if (dup) return res.json({ success: true, call: { id: dup.id, status: dup.status } });
-  const call = { id: `sc_${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`, table: t, type, label: CALL_TYPES[type], note: String(note || '').slice(0, 120), status: 'open', createdAt: new Date().toISOString() };
+  const call = { id: `sc_${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`, table: t, type, label: CALL_TYPES[type], note: String(note || '').trim().slice(0, 240), status: 'open', createdAt: new Date().toISOString() };
   r.serviceCalls.unshift(call);
   if (r.serviceCalls.length > 200) r.serviceCalls.length = 200;
   S.notify(r, { type: 'service', title: `${t} · ${call.label}`, body: call.note || 'Tap to mark as attended', data: { callId: call.id } });
@@ -270,7 +273,7 @@ function payView(co) {
       qrImage: '/images/payment_qr.png',
       cardImage: '/images/payment_card.png',
     },
-    brandName: c.settings.brandName || 'QR Menu Pro', trialDays: c.settings.trialDays,
+    brandName: c.settings.brandName || 'ScanPlate', trialDays: c.settings.trialDays,
     payment: pay && { id: pay.id, status: pay.status, amount: pay.amount, listPrice: pay.listPrice, coupon: pay.coupon, discount: pay.discount || 0, planId: pay.planId, utrRef: pay.utrRef, screenshotUrl: pay.screenshotUrl || null, date: pay.date, verifiedAt: pay.verifiedAt || null, paidUntil: pay.expiryExtendedTo || null, credit: pay.credit || 0, creditPlan: pay.creditPlan || null, autoApproved: pay.verifiedBy === 'auto' },
     current: { plan: r.subscription.plan, paidUntil: r.subscription.paidUntil || null },
   };

@@ -1,5 +1,5 @@
 /**
- * One-time email codes: verify an email at sign-up, reset a forgotten password, two-step sign-in and email change.
+ * One-time email codes: verify an email at sign-up, reset a forgotten password and email change.
  * Codes are 6 digits, stored hashed in memory, valid 10 minutes, 5 tries, one resend every 45 seconds.
  * Mail goes through our own SMTP (free Gmail app password) — no SMS or third-party OTP service.
  */
@@ -56,10 +56,4 @@ function proofOk(token, email) {
   try { const p = jwt.verify(String(token || ''), JWT_SECRET); return p.kind === 'email-proof' && p.email === cleanEmail(email); } catch (_) { return false; }
 }
 
-/** Two-step sign-in: password was right, now a code is needed. The challenge carries the restaurant id. */
-const challenge = (rid) => jwt.sign({ kind: '2fa', rid }, JWT_SECRET, { expiresIn: '10m' });
-function challengeRid(token) {
-  try { const p = jwt.verify(String(token || ''), JWT_SECRET); return p.kind === '2fa' ? p.rid : null; } catch (_) { return null; }
-}
-
-module.exports = { send, check, mask, cleanEmail, validEmail, emailProof, proofOk, challenge, challengeRid };
+module.exports = { send, check, mask, cleanEmail, validEmail, emailProof, proofOk };
