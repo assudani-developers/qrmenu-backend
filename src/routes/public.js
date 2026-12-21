@@ -39,7 +39,7 @@ router.get('/menu/:slug', (req, res) => {
   const theme = { ...r.theme, template: tpl.id, qrTheme: S.effectiveQrTheme(r, sub.features), coverUrl: f0.coverImage ? r.theme.coverUrl : '', announcement: f0.announcement ? r.theme.announcement : '' };
   const brand = { name: inMemoryData.adminConfig.settings.brandName || 'ScanPlate', url: S.menuBaseUrl() };
   const base = {
-    id: r.id, name: r.name, tagline: r.tagline, slug: r.slug, shortId: r.shortId, city: r.city, phone: r.phone, theme, live, status: sub.status,
+    id: r.id, name: r.name, tagline: r.tagline, slug: r.slug, shortId: r.shortId, city: r.city, phone: r.contactPhone || r.phone, theme, live, status: sub.status,
     cuisine: r.cuisine, address: r.address, openingHours: r.openingHours, about: r.about, fssai: r.fssai, template: tpl, brand,
     social: f0.socialLinks ? r.social : {},
     store: { open: r.store.open !== false, prepMinutes: r.store.prepMinutes || 0, wifiName: r.store.wifiName || '', wifiPassword: r.store.wifiPassword || '', takeaway: false },

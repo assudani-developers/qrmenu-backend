@@ -302,10 +302,29 @@ test('operations: add-ons, offer price, dine-in table orders, store closed, serv
 });
 
 
-test('profile: name, owner and phone are fixed; email + password change; tenants are isolated', async () => {
-  assert.equal((await call('PATCH', '/owner/account', { ownerName: 'New Name' }, growth.token)).status, 403);
+test('profile: owner changes name, contact and login number; email + password change; tenants are isolated', async () => {
+  assert.equal((await call('PATCH', '/owner/account', { ownerName: 'New Name' }, growth.token)).restaurant.ownerName, 'New Name');
+  assert.equal((await call('PATCH', '/owner/account', { ownerName: ' ' }, growth.token)).status, 422);
+  // the login number needs the password, and must be free and valid
   assert.equal((await call('PATCH', '/owner/account', { phone: '9000000099' }, growth.token)).status, 403);
-  assert.equal((await call('PATCH', '/owner/profile', { name: 'Renamed' }, growth.token)).status, 403);
+  assert.equal((await call('PATCH', '/owner/account', { phone: '12345', currentPassword: 'secret1' }, growth.token)).status, 422);
+  assert.equal((await call('PATCH', '/owner/account', { phone: starter.rest.phone, currentPassword: 'secret1' }, growth.token)).status, 409);
+  assert.equal((await call('PATCH', '/owner/account', { phone: '+91 90000 00099', currentPassword: 'secret1' }, growth.token)).restaurant.phone, '9000000099');
+  assert.ok((await call('POST', '/owner/login', { phone: '9000000099', password: 'secret1' })).success);
+  assert.equal((await call('POST', '/owner/login', { phone: '9111111111', password: 'secret1' })).status, 401);
+  assert.ok((await call('PATCH', '/owner/account', { phone: '9111111111', currentPassword: 'secret1' }, growth.token)).success);
+  // renaming keeps the link; the Call button uses the contact number, or the login number when empty
+  const rn = await call('PATCH', '/owner/profile', { name: 'Renamed  Cafe', contactPhone: '98765 43210' }, growth.token);
+  assert.equal(rn.restaurant.name, 'Renamed Cafe');
+  assert.equal(rn.restaurant.shortId, growth.rest.shortId);
+  let pub = await call('GET', `/menu/${growth.rest.shortId}`);
+  assert.equal(pub.restaurant.name, 'Renamed Cafe');
+  assert.equal(pub.restaurant.phone, '9876543210');
+  assert.equal((await call('PATCH', '/owner/profile', { name: 'X' }, growth.token)).status, 422);
+  assert.equal((await call('PATCH', '/owner/profile', { contactPhone: 'abc' }, growth.token)).status, 422);
+  await call('PATCH', '/owner/profile', { contactPhone: '' }, growth.token);
+  pub = await call('GET', `/menu/${growth.rest.shortId}`);
+  assert.equal(pub.restaurant.phone, '9111111111');
   assert.ok((await call('PATCH', '/owner/profile', { name: 'Test Cafe', tagline: 'Fresh daily' }, growth.token)).success); // unchanged name is fine
   // a new email needs a code sent to that address
   assert.equal((await call('PATCH', '/owner/account', { ownerName: 'Tester', email: 'x@y.com' }, growth.token)).status, 403);

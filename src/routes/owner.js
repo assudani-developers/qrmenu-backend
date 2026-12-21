@@ -36,7 +36,7 @@ function summary(r) {
   const plans = S.getPlans();
   const pendingPayment = S.FREE_MODE ? null : inMemoryData.payments.find((p) => p.restaurantId === r.id && p.status === 'pending');
   return {
-    id: r.id, name: r.name, ownerName: r.ownerName, email: r.email, emailVerified: !!r.emailVerified, taxPercent: r.taxPercent || 0, phone: r.phone, city: r.city, cuisine: r.cuisine,
+    id: r.id, name: r.name, ownerName: r.ownerName, email: r.email, emailVerified: !!r.emailVerified, taxPercent: r.taxPercent || 0, phone: r.phone, contactPhone: r.contactPhone || '', city: r.city, cuisine: r.cuisine,
     tagline: r.tagline, address: r.address, openingHours: r.openingHours, fssai: r.fssai, gstin: r.gstin, about: r.about, social: r.social, prefs: r.prefs,
     slug: r.slug, shortId: r.shortId, upiId: r.upiId, googleReviewUrl: r.googleReviewUrl,
     tables: r.tables, categories: r.categories, items: r.items, theme: r.theme, isActive: r.isActive, store: r.store, categorySchedule: r.categorySchedule,
@@ -44,7 +44,6 @@ function summary(r) {
     subscription: { ...sub, plan: sub.plan, planDetails: plans[sub.plan], trialEndsAt: r.subscription.trialEndsAt, trialStartedAt: r.subscription.trialStartedAt },
     pendingPayment: pendingPayment ? { id: pendingPayment.id, planId: pendingPayment.planId, amount: pendingPayment.amount, date: pendingPayment.date, utrRef: pendingPayment.utrRef, status: pendingPayment.status, listPrice: pendingPayment.listPrice } : null,
     links: S.publicLinks(r),
-    locked: { name: true, ownerName: true, phone: true },
   };
 }
 
@@ -227,7 +226,11 @@ router.patch('/profile', (req, res) => {
   const f = S.subscriptionState(r).features;
   const b = req.body || {};
   if (b.taxPercent !== undefined) r.taxPercent = Math.max(0, Math.min(28, Number(b.taxPercent) || 0));
-  if (typeof b.name === 'string' && b.name.trim() !== r.name) return bad(res, 'Your restaurant name is fixed after sign-up. Contact support to correct a spelling mistake.', 403);
+  const name = typeof b.name === 'string' ? b.name.trim().replace(/\s+/g, ' ') : r.name;
+  if (name !== r.name && (name.length < 2 || name.length > 80)) return bad(res, 'Restaurant name must be 2 to 80 letters', 422);
+  // number behind the Call button on the menu; empty = use the login number
+  const contact = typeof b.contactPhone === 'string' ? b.contactPhone.replace(/[\s()-]/g, '') : r.contactPhone || '';
+  if (contact && !/^\+?\d{8,13}$/.test(contact)) return bad(res, 'Enter a valid contact number', 422);
   if (typeof b.upiId === 'string' && b.upiId.trim() && !/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(b.upiId.trim())) return bad(res, 'That UPI ID does not look right (example: name@okhdfc)');
   if (typeof b.gstin === 'string' && b.gstin.trim() && !/^[0-9A-Z]{15}$/.test(b.gstin.trim().toUpperCase())) return bad(res, 'GSTIN must be 15 characters');
   if (typeof b.fssai === 'string' && b.fssai.trim() && !/^[0-9]{14}$/.test(b.fssai.trim())) return bad(res, 'FSSAI licence number must be 14 digits');
@@ -246,6 +249,11 @@ router.patch('/profile', (req, res) => {
       return S.planBlocked(res, f.maxTables ? 'maxTables' : 'tableQr', f.maxTables ? `Your plan includes ${f.maxTables} tables. Upgrade to add more.` : 'Table QR codes start on the Growth plan');
     }
     r.tables = list;
+  }
+  r.contactPhone = contact;
+  if (name !== r.name) {
+    recordActivity('restaurant', 'Restaurant renamed', `${r.name} is now ${name}.`);
+    r.name = name; // the short link (and every printed QR) stays the same
   }
   rebuildIndexes();
   persistDb();
@@ -436,6 +444,19 @@ function dishExtras(b, f, cur) {
   if (b.calories !== undefined) patch.calories = Math.max(0, Math.min(5000, parseInt(b.calories, 10) || 0)) || null;
   return { patch };
 }
+/** Sizes / portions (Half, Full, 9 inch…). Returns null when not sent, or { error }. */
+function dishSizes(b) {
+  if (!Array.isArray(b.variants)) return { list: null };
+  const list = [];
+  for (const v of b.variants.slice(0, 10)) {
+    const name = String((v || {}).name || '').trim().slice(0, 40);
+    const price = Number((v || {}).price);
+    if (!name) return { error: 'Give every size a name' };
+    if (!(price >= 0)) return { error: `Size “${name}” needs a price (0 or more)` };
+    list.push({ id: v.id || id('v'), name, price });
+  }
+  return { list };
+}
 const BADGES = ['bestseller', 'chef', 'new', 'spicy'];
 /** Dish photos: 1 on Starter, up to 3 on Growth & Ultra (plan value `photosPerDish`). */
 function dishImages(b, f, res) {
@@ -456,6 +477,8 @@ router.post('/menu/items', (req, res) => {
   if (badge && !f.dishBadges) return S.planBlocked(res, 'dishBadges', 'Bestseller & chef special tags are on Growth and Ultra');
   const ph = dishImages(b, f, res);
   if (ph.error) return ph.error();
+  const sizes = dishSizes(b);
+  if (sizes.error) return bad(res, sizes.error, 422);
   const cat = String(b.category || 'Menu').trim();
   const item = {
     id: id('d'), name: String(b.name).trim(), category: cat, price: Number(b.price) || 0,
@@ -463,7 +486,7 @@ router.post('/menu/items', (req, res) => {
     allergens: Array.isArray(b.allergens) ? b.allergens.map(String).filter((a) => DIETS.includes(a)).slice(0, 8) : [],
     isVeg: b.isVeg !== false, spiceLevel: b.spiceLevel || 'none',
     isAvailable: true, images: ph.list || [], imageUrl: (ph.list || [])[0] || '', tags: (b.tags || []).map(String).slice(0, 6),
-    variants: (b.variants || []).map((v) => ({ id: id('v'), name: v.name, price: Number(v.price) || 0 })), modifiers: [],
+    variants: sizes.list || [], modifiers: [],
   };
   const extra = dishExtras(b, f, null);
   if (extra.error) return extra.error(res);
@@ -481,6 +504,8 @@ router.patch('/menu/items/:itemId', (req, res) => {
   const it = r.items.find((x) => x.id === req.params.itemId);
   if (!it) return bad(res, 'Dish not found', 404);
   const b = req.body || {};
+  const sizes = dishSizes(b);
+  if (sizes.error) return bad(res, sizes.error, 422);
   for (const k of ['name', 'category', 'description', 'spiceLevel']) if (typeof b[k] === 'string') it[k] = b[k].trim();
   if (b.price !== undefined) it.price = Number(b.price) || 0;
   if (typeof b.isVeg === 'boolean') it.isVeg = b.isVeg;
@@ -493,7 +518,7 @@ router.patch('/menu/items/:itemId', (req, res) => {
   const extra = dishExtras(b, f, it);
   if (extra.error) return extra.error(res);
   Object.assign(it, extra.patch);
-  if (Array.isArray(b.variants)) it.variants = b.variants.map((v) => ({ id: v.id || id('v'), name: v.name, price: Number(v.price) || 0 }));
+  if (sizes.list) it.variants = sizes.list;
   const ph = dishImages(b, f, res);
   if (ph.error) return ph.error();
   if (ph.list) { it.images = ph.list; it.imageUrl = ph.list[0] || ''; }
@@ -549,19 +574,48 @@ router.delete('/menu/items/:itemId', (req, res) => {
   res.json({ success: true });
 });
 
+/** Reorder and rename sections. Renaming to a name that exists merges the two sections. */
 router.put('/menu/categories', (req, res) => {
   const r = req.rest;
-  const order = (req.body.categories || []).map(String);
+  const b = req.body || {};
   const known = new Set(r.categories);
-  r.categories = [...order.filter((c) => known.has(c)), ...r.categories.filter((c) => !order.includes(c))];
-  const renames = req.body.renames || {};
-  for (const [from, to] of Object.entries(renames)) {
-    if (!known.has(from) || !String(to).trim()) continue;
-    r.items.forEach((i) => { if (i.category === from) i.category = String(to).trim(); });
-    r.categories = r.categories.map((c) => (c === from ? String(to).trim() : c));
+  const map = new Map();
+  for (const [from, to] of Object.entries(b.renames || {})) {
+    const t = String(to || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!known.has(from)) continue;
+    if (!t) return bad(res, 'Give the section a name', 422);
+    map.set(from, t);
   }
+  const to = (c) => map.get(c) || c;
+  const order = (Array.isArray(b.categories) ? b.categories : []).map(String).filter((c) => known.has(c));
+  r.categories = [...new Set([...order, ...r.categories].map(to))];
+  r.items.forEach((i) => { i.category = to(i.category); });
+  const times = {};
+  for (const [c, w] of Object.entries(r.categorySchedule || {})) if (!times[to(c)] || !map.has(c)) times[to(c)] = w;
+  r.categorySchedule = times;
   persistDb();
+  RT.menuUpdated(r);
   res.json({ success: true, categories: r.categories });
+});
+
+/** Delete a section: its dishes move to `moveTo`, or are deleted with it. */
+router.post('/menu/categories/delete', (req, res) => {
+  const r = req.rest;
+  const name = String((req.body || {}).name || '');
+  const moveTo = String((req.body || {}).moveTo || '');
+  if (!r.categories.includes(name)) return bad(res, 'Section not found', 404);
+  if (moveTo && (moveTo === name || !r.categories.includes(moveTo))) return bad(res, 'Choose another section to move the dishes to', 422);
+  const inside = r.items.filter((i) => i.category === name);
+  if (moveTo) inside.forEach((i) => { i.category = moveTo; });
+  else {
+    inside.forEach((i) => archiveRecord('items', { ...i, restaurantId: r.id, restaurantName: r.name }, 'Deleted by owner', r.phone || 'owner'));
+    r.items = r.items.filter((i) => i.category !== name);
+  }
+  r.categories = r.categories.filter((c) => c !== name);
+  if (r.categorySchedule) delete r.categorySchedule[name];
+  persistDb();
+  RT.menuUpdated(r);
+  res.json({ success: true, categories: r.categories, moved: moveTo ? inside.length : 0, deleted: moveTo ? 0 : inside.length });
 });
 
 /* ---------- subscription / coupons / trial ---------- */
@@ -734,12 +788,22 @@ router.post('/notifications/read', (req, res) => {
 router.get('/feedback', (req, res) => res.json({ success: true, feedbacks: inMemoryData.feedbacks.filter((f) => f.restaurantId === req.rest.id).slice(0, 100) }));
 
 /* ---------- account (owner profile) ---------- */
-router.patch('/account', (req, res) => {
+router.patch('/account', authLimiter, (req, res) => {
   const r = req.rest; const b = req.body || {};
-  if ((typeof b.ownerName === 'string' && b.ownerName.trim() !== r.ownerName) || (typeof b.phone === 'string' && b.phone.replace(/\s/g, '') !== String(r.phone).replace(/\s/g, ''))) {
-    return bad(res, 'Your name and mobile number are fixed after sign-up. Contact support if they need correcting.', 403);
-  }
+  const ownerName = typeof b.ownerName === 'string' ? b.ownerName.trim() : r.ownerName;
+  if (ownerName !== r.ownerName && (ownerName.length < 2 || ownerName.length > 60)) return bad(res, 'Enter your name', 422);
   if (typeof b.email === 'string' && OTP.cleanEmail(b.email) !== r.email) return bad(res, 'Confirm the new email with a code first', 403);
+  const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+  if (typeof b.phone === 'string' && digits(b.phone) !== digits(r.phone)) {
+    // the mobile number is the login, so changing it needs the password
+    const phone = b.phone.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+    if (!/^[6-9]\d{9}$/.test(phone)) return bad(res, 'Enter a valid 10-digit Indian mobile number', 422);
+    if (!S.verifyPassword(b.currentPassword, r.owner)) return bad(res, 'Enter your current password to change the login number', 403);
+    if (inMemoryData.restaurants.some((x) => x.id !== r.id && digits(x.phone) === phone)) return bad(res, 'This mobile number is already used by another restaurant', 409);
+    r.phone = phone;
+    rebuildIndexes();
+  }
+  r.ownerName = ownerName;
   persistDb();
   res.json({ success: true, restaurant: summary(r) });
 });

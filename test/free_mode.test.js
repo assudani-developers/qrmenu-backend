@@ -89,3 +89,32 @@ test('owner can customise a premium light design; a new design starts clean', as
   assert.deepEqual([n.theme.headerLook, n.theme.cardLook, n.theme.logoSize, n.theme.brandColor], ['', '', 's', '']);
   assert.ok((await call('GET', '/owner/plans')).brandColors.length >= 8);
 });
+
+test('owner edits everything on the menu: sizes, sections, dishes', async () => {
+  const r = await signup({ name: 'Edit Cafe', ownerName: 'Owner', phone: '9222222227', password: 'secret1' });
+  const add = (b) => call('POST', '/owner/menu/items', b, r.token);
+  const pizza = (await add({ name: 'Pizza', price: 100, category: 'Pizza', variants: [{ name: 'Small', price: 100 }, { name: 'Large', price: 200 }] })).item;
+  await add({ name: 'Tea', price: 10, category: 'Wrap / Tea' });
+  await add({ name: 'Coffee', price: 20, category: 'Coffee' });
+  const [small] = pizza.variants;
+  const up = await call('PATCH', `/owner/menu/items/${pizza.id}`, { variants: [{ ...small, price: 120 }, { name: 'Medium', price: 150 }] }, r.token);
+  assert.deepEqual(up.item.variants.map((v) => [v.name, v.price]), [['Small', 120], ['Medium', 150]]);
+  assert.equal(up.item.variants[0].id, small.id);
+  assert.equal((await call('PATCH', `/owner/menu/items/${pizza.id}`, { variants: [{ name: '', price: 1 }] }, r.token)).status, 422);
+  assert.deepEqual((await call('PATCH', `/owner/menu/items/${pizza.id}`, { variants: [] }, r.token)).item.variants, []);
+  // rename + reorder in one go, timings follow the new name
+  await call('PUT', '/owner/menu/schedule', { schedule: { 'Wrap / Tea': { from: '07:00', to: '11:00' } } }, r.token);
+  const c = await call('PUT', '/owner/menu/categories', { categories: ['Coffee', 'Wrap / Tea', 'Pizza'], renames: { 'Wrap / Tea': 'Chai' } }, r.token);
+  assert.deepEqual(c.categories, ['Coffee', 'Chai', 'Pizza']);
+  let me = (await call('GET', '/owner/me', null, r.token)).restaurant;
+  assert.equal(me.categorySchedule.Chai.from, '07:00');
+  assert.equal(me.items.find((i) => i.name === 'Tea').category, 'Chai');
+  // renaming onto an existing section merges, never duplicates
+  assert.deepEqual((await call('PUT', '/owner/menu/categories', { renames: { Coffee: 'Chai' } }, r.token)).categories, ['Chai', 'Pizza']);
+  // delete: move the dishes, or remove them too
+  assert.equal((await call('POST', '/owner/menu/categories/delete', { name: 'Chai', moveTo: 'Nope' }, r.token)).status, 422);
+  assert.equal((await call('POST', '/owner/menu/categories/delete', { name: 'Chai', moveTo: 'Pizza' }, r.token)).moved, 2);
+  assert.equal((await call('POST', '/owner/menu/categories/delete', { name: 'Pizza' }, r.token)).deleted, 3);
+  me = (await call('GET', '/owner/me', null, r.token)).restaurant;
+  assert.deepEqual([me.items.length, me.categories.length], [0, 0]);
+});

@@ -249,7 +249,7 @@ function migrateRestaurant(r) {
   if (!templateById(th.template)) th.template = DEFAULT_THEME.template;
   if (!qrThemeById(th.qrTheme)) th.qrTheme = DEFAULT_THEME.qrTheme;
   r.theme = th;
-  r.locked = r.locked !== false; // restaurant name, owner name and phone are fixed after sign-up
+  delete r.locked; // owners can change their name, number and restaurant name themselves
   for (const it of r.items || []) {
     if (!Array.isArray(it.images)) it.images = it.imageUrl ? [it.imageUrl] : [];
     it.imageUrl = it.images[0] || '';
