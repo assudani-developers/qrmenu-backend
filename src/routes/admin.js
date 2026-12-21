@@ -731,4 +731,59 @@ router.get('/subadmins/stats', (req, res) => {
   res.json({ success: true, stats });
 });
 
+/* ---------- tracked campaign links & click analytics ---------- */
+const Track = require('../services/trackLinks');
+
+router.get('/links', (req, res) => {
+  const links = Track.ensureLinks().map((l) => Track.viewLink(l, req));
+  const totals = links.reduce((acc, l) => {
+    acc.clicks += l.clicks;
+    acc.uniqueClicks += l.uniqueClicks;
+    acc.signups += l.signups;
+    for (const [k, v] of Object.entries(l.devices)) acc.devices[k] = (acc.devices[k] || 0) + v;
+    for (const [k, v] of Object.entries(l.browsers)) acc.browsers[k] = (acc.browsers[k] || 0) + v;
+    return acc;
+  }, { clicks: 0, uniqueClicks: 0, signups: 0, devices: {}, browsers: {} });
+  totals.conversionRate = totals.clicks > 0 ? Math.round((totals.signups / totals.clicks) * 1000) / 10 : 0;
+  res.json({ success: true, defaultTarget: Track.DEFAULT_TARGET(), totals, links });
+});
+
+router.post('/links', (req, res) => {
+  const r = Track.createLink(req.body || {});
+  if (!r.ok) return bad(res, r.error, 422);
+  res.status(201).json({ success: true, link: Track.viewLink(r.link, req) });
+});
+
+router.patch('/links/:id', (req, res) => {
+  const link = Track.ensureLinks().find((l) => l.id === req.params.id);
+  if (!link) return bad(res, 'Link not found', 404);
+  const b = req.body || {};
+  if (typeof b.name === 'string' && b.name.trim()) link.name = b.name.trim().slice(0, 80);
+  if (typeof b.sourceTag === 'string') link.sourceTag = b.sourceTag.trim().slice(0, 40);
+  if (typeof b.isActive === 'boolean') link.isActive = b.isActive;
+  if (typeof b.targetUrl === 'string') {
+    if (!Track.isValidTarget(b.targetUrl)) return bad(res, 'Enter a valid http/https target URL', 422);
+    link.targetUrl = b.targetUrl.trim();
+  }
+  persistDb();
+  res.json({ success: true, link: Track.viewLink(link, req) });
+});
+
+router.post('/links/:id/reset', (req, res) => {
+  const link = Track.ensureLinks().find((l) => l.id === req.params.id);
+  if (!link) return bad(res, 'Link not found', 404);
+  Object.assign(link, { clicks: 0, uniqueClicks: 0, signups: 0, devices: {}, os: {}, browsers: {}, sources: {}, daily: {}, events: [], signupList: [], visitorHashes: [], lastClickAt: null, lastSignupAt: null });
+  persistDb();
+  res.json({ success: true, link: Track.viewLink(link, req) });
+});
+
+router.delete('/links/:id', (req, res) => {
+  const links = Track.ensureLinks();
+  const n = links.length;
+  inMemoryData.trackLinks = links.filter((l) => l.id !== req.params.id);
+  if (inMemoryData.trackLinks.length === n) return bad(res, 'Link not found', 404);
+  persistDb();
+  res.json({ success: true });
+});
+
 module.exports = router;

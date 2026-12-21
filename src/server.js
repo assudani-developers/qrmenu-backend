@@ -83,6 +83,17 @@ if (process.env.NODE_ENV !== 'test') {
   startSubscriptionScheduler();
 }
 
+// Tracked short campaign links: /r/:slug -> 302 redirect to https://scanplate.pages.dev?ref=:slug
+const Track = require('./services/trackLinks');
+app.get('/r/:slug', (req, res) => {
+  const slug = Track.cleanSlug(req.params.slug);
+  const link = Track.ensureLinks().find((l) => l.slug === slug && l.isActive !== false);
+  res.setHeader('Cache-Control', 'no-store');
+  if (!link) return res.redirect(302, Track.DEFAULT_TARGET());
+  Track.recordClick(link, req);
+  return res.redirect(302, Track.buildDestination(link));
+});
+
 app.use('/api/owner', ownerRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', publicRoutes);

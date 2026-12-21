@@ -236,6 +236,7 @@ function ensureCollections() {
   d.orders = d.orders || [];
   d.checkouts = d.checkouts || [];
   d.pushSubs = d.pushSubs || [];
+  d.trackLinks = d.trackLinks || [];
   seedCatalogue();
 }
 
@@ -383,7 +384,7 @@ function publicLinks(r) {
 }
 
 /** Create a new restaurant tenant with a 7-day trial or direct pending payment. */
-function createRestaurant({ name, ownerName, phone, city, plan = 'growth', password, cuisine, email, startTrial = true }) {
+function createRestaurant({ name, ownerName, phone, city, plan = 'growth', password, cuisine, email, startTrial = true, referralSlug = '' }) {
   const settings = inMemoryData.adminConfig.settings;
   const chosen = getPlans()[plan] ? plan : 'growth';
   const now = Date.now();
@@ -400,6 +401,7 @@ function createRestaurant({ name, ownerName, phone, city, plan = 'growth', passw
     tagline: '',
     slug,
     shortId: uniqueShortId(),
+    referralSlug: String(referralSlug || '').trim().toLowerCase().slice(0, 48),
     upiId: '',
     googleReviewUrl: '',
     isActive: true,

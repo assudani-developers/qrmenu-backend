@@ -140,7 +140,7 @@ router.post('/reset-password', authLimiter, (req, res) => {
 });
 
 router.post('/signup', (req, res) => {
-  const { name, ownerName, phone, password, city, plan, cuisine, couponCode, email, startTrial } = req.body || {};
+  const { name, ownerName, phone, password, city, plan, cuisine, couponCode, email, startTrial, ref } = req.body || {};
   const settings = inMemoryData.adminConfig.settings;
   if (!settings.signupsOpen) return bad(res, 'Signups are temporarily closed', 403);
   if (!name || String(name).trim().length < 2) return bad(res, 'Enter your restaurant name');
@@ -174,7 +174,9 @@ router.post('/signup', (req, res) => {
     plan: S.getPlans()[plan] ? plan : S.planOrder().slice(-1)[0],
     cuisine,
     startTrial: shouldStartTrial,
+    referralSlug: ref,
   });
+  if (ref) require('../services/trackLinks').recordSignup(ref, r);
   if (price && price.coupon && shouldStartTrial && r.subscription.trialEndsAt) {
     S.findCoupon(couponCode).used += 1;
     r.subscription.trialEndsAt = new Date(new Date(r.subscription.trialEndsAt).getTime() + price.extraTrialDays * S.DAY).toISOString();
