@@ -35,28 +35,27 @@ const SEED_TEMPLATES = [
   { id: 'maharaja', tier: 'ultra', name: 'Maharaja', blurb: 'Royal plum with gold leaf', primary: '#E0B65A', accent: '#FCE7B2', background: '#1E0E24', surface: '#2A1532', text: '#FBF4FF', muted: '#C3A9CC', font: 'elegant', radius: 18, layout: 'cards', header: 'hero', dark: true },
   { id: 'coastal', tier: 'ultra', name: 'Konkan Coast', blurb: 'Sea teal & coral, breezy', primary: '#F97366', accent: '#0F4C5C', background: '#F1F8F8', surface: '#FFFFFF', text: '#0B2E36', muted: '#4F7179', font: 'rounded', radius: 22, layout: 'grid', header: 'hero', dark: false },
   { id: 'neon', tier: 'ultra', name: 'Midnight Neon', blurb: 'Night-out glow for bars & lounges', primary: '#22D3EE', accent: '#C084FC', background: '#0A0A14', surface: '#13131F', text: '#EEF2FF', muted: '#9CA3C4', font: 'display', radius: 20, layout: 'cards', header: 'band', dark: true },
-  // ---- Premium light (+4). `look` is drawn by the guest menu; font/layout/header are what older app versions preview.
+  // ---- Premium light (+8). `look` is drawn by the guest menu; font/layout/header are what older app versions preview.
   { id: 'rajwada', tier: 'ultra', name: 'Rajwada', blurb: 'White, maroon & gold with palace arches', primary: '#7A2410', accent: '#C8912E', background: '#FFFCF6', surface: '#FFFFFF', text: '#3A150A', muted: '#7A5A4C', font: 'serif', radius: 18, layout: 'list', header: 'centered', dark: false, look: 'rajwada' },
   { id: 'poster', tier: 'ultra', name: 'Pizza Poster', blurb: 'Bold yellow, navy & red street poster', primary: '#D23A1E', accent: '#FFC629', background: '#FFFFFF', surface: '#FFFFFF', text: '#14244B', muted: '#55607C', font: 'display', radius: 12, layout: 'list', header: 'band', dark: false, look: 'poster' },
   { id: 'gulabi', tier: 'ultra', name: 'Gulabi Mahal', blurb: 'Jaipur pink, a printed menu card feel', primary: '#A81D4D', accent: '#DE9A3A', background: '#FFF1F0', surface: '#FFFFFF', text: '#451026', muted: '#80566A', font: 'elegant', radius: 22, layout: 'list', header: 'centered', dark: false, look: 'gulabi' },
   { id: 'mogra', tier: 'ultra', name: 'Mogra Green', blurb: 'Fresh green with round plated photos', primary: '#1F7A3F', accent: '#F2B705', background: '#EDF5E9', surface: '#FFFFFF', text: '#16331F', muted: '#557060', font: 'rounded', radius: 24, layout: 'grid', header: 'centered', dark: false, look: 'mogra' },
+  { id: 'kulhad', tier: 'ultra', name: 'Kulhad Clay', blurb: 'Warm sandstone editorial split menu', primary: '#A6421F', accent: '#D4943A', background: '#FBF5EC', surface: '#FFFFFF', text: '#2E1A11', muted: '#7A5E4E', font: 'serif', radius: 18, layout: 'cards', header: 'hero', dark: false, look: 'kulhad' },
+  { id: 'sagar', tier: 'ultra', name: 'Sagar Breeze', blurb: 'Coastal teal wave hero & crisp cards', primary: '#0B6477', accent: '#E05A47', background: '#F0F7F8', surface: '#FFFFFF', text: '#0E2A33', muted: '#4F6F78', font: 'sans', radius: 18, layout: 'cards', header: 'band', dark: false, look: 'sagar' },
+  { id: 'kesar', tier: 'ultra', name: 'Kesar Bistro', blurb: 'Alabaster fine-dine framed menu card', primary: '#B45309', accent: '#F59E0B', background: '#FFFCF3', surface: '#FFFFFF', text: '#3B2106', muted: '#7E6142', font: 'elegant', radius: 20, layout: 'list', header: 'centered', dark: false, look: 'kesar' },
+  { id: 'mint', tier: 'ultra', name: 'Mint Atelier', blurb: 'Botanical bento header & café photo grid', primary: '#1E5F4D', accent: '#8CC990', background: '#F2F8F4', surface: '#FFFFFF', text: '#132620', muted: '#516B62', font: 'display', radius: 20, layout: 'grid', header: 'centered', dark: false, look: 'mint' },
 ];
-const LIGHT_IDS = ['rajwada', 'poster', 'gulabi', 'mogra'];
+const LIGHT_IDS = ['rajwada', 'poster', 'gulabi', 'mogra', 'kulhad', 'sagar', 'kesar', 'mint'];
 /** Brand colours an owner can give a premium light design. Every one is dark enough for white text. */
-const BRAND_COLORS = ['#7A2410', '#B3261E', '#C2410C', '#A81D4D', '#6B2C91', '#1D4E89', '#0F6B6B', '#1F7A3F', '#5B4A12', '#26262B'];
+const BRAND_COLORS = ['#7A2410', '#B3261E', '#C2410C', '#A6421F', '#A81D4D', '#6B2C91', '#1D4E89', '#0B6477', '#0F6B6B', '#1E5F4D', '#1F7A3F', '#B45309', '#5B4A12', '#26262B'];
 
+/** Exactly 5 genuinely distinct, print-ready QR standee layouts (never mere colour swaps). */
 const SEED_QR_THEMES = [
-  // fg = code colour, bg/bg2 = card gradient, ink = text on card, frame = border colour, dots = round modules
-  { id: 'plain', tier: 'starter', name: 'Plain', blurb: 'Just the code', fg: '#111111', bg: '#FFFFFF', bg2: '#FFFFFF', ink: '#111111', frame: '#E5E7EB', dots: false },
-  { id: 'classic', tier: 'starter', name: 'Saffron', blurb: 'Warm saffron card', fg: '#2B160A', bg: '#F59E0B', bg2: '#C2410C', ink: '#FFFFFF', frame: '#FFFFFF', dots: true },
-  { id: 'mono', tier: 'starter', name: 'Mono', blurb: 'Crisp black on white', fg: '#000000', bg: '#FFFFFF', bg2: '#F3F4F6', ink: '#000000', frame: '#000000', dots: false },
-  { id: 'sunset', tier: 'growth', name: 'Sunset', blurb: 'Orange to pink glow', fg: '#3B0A1E', bg: '#FB923C', bg2: '#DB2777', ink: '#FFFFFF', frame: '#FFFFFF', dots: true },
-  { id: 'forest', tier: 'growth', name: 'Forest', blurb: 'Deep green & cream', fg: '#0F2E1D', bg: '#166534', bg2: '#052E16', ink: '#FEF9E7', frame: '#FEF9E7', dots: true },
-  { id: 'ocean', tier: 'growth', name: 'Ocean', blurb: 'Fresh blues', fg: '#0C2A44', bg: '#0EA5E9', bg2: '#1E3A8A', ink: '#FFFFFF', frame: '#FFFFFF', dots: true },
-  { id: 'noir', tier: 'ultra', name: 'Noir Gold', blurb: 'Black card, gold code', fg: '#111111', bg: '#1A1712', bg2: '#050505', ink: '#E8C872', frame: '#D4AF37', dots: true },
-  { id: 'gold', tier: 'ultra', name: 'Gold Foil', blurb: 'Cream with a gold border', fg: '#3A2A08', bg: '#FFF8E6', bg2: '#F3E3B5', ink: '#6B4E0E', frame: '#C9A23A', dots: false },
-  { id: 'royal', tier: 'ultra', name: 'Royal Plum', blurb: 'Plum & gold, festive', fg: '#2A0F33', bg: '#5B2179', bg2: '#260A33', ink: '#F7D98B', frame: '#F7D98B', dots: true },
-  { id: 'tent', tier: 'ultra', name: 'Table Tent', blurb: 'Print and fold for tables', fg: '#111111', bg: '#FFFFFF', bg2: '#FFF7ED', ink: '#7C2D12', frame: '#F59E0B', dots: true },
+  { id: 'scanhere', tier: 'starter', name: 'Scan Here', blurb: '3D block red & yellow retro sticker', fg: '#1D1D1D', bg: '#F6F3ED', bg2: '#EFEAE0', ink: '#1D1D1D', frame: '#B3261E', dots: false },
+  { id: 'bistro_ticket', tier: 'starter', name: 'Bistro Ticket', blurb: 'Die-cut perforated café stub', fg: '#1F1915', bg: '#FCF8F0', bg2: '#F5EFE3', ink: '#1F1915', frame: '#C2410C', dots: false },
+  { id: 'royal_arch', tier: 'growth', name: 'Royal Arch', blurb: 'Palace dome frame with gold filigree', fg: '#3A150A', bg: '#5B1410', bg2: '#FFFBF2', ink: '#3A150A', frame: '#C99A3E', dots: true },
+  { id: 'artisan_fold', tier: 'growth', name: 'Artisan Fold', blurb: 'Printable forest & brass table tent', fg: '#12372A', bg: '#12372A', bg2: '#FBFDF9', ink: '#12372A', frame: '#C59B38', dots: true },
+  { id: 'noir_acrylic', tier: 'ultra', name: 'Noir Acrylic', blurb: 'Edge-lit dark luxury table standee', fg: '#0E0A14', bg: '#0E0A14', bg2: '#1F132E', ink: '#F5E4B8', frame: '#D4AF37', dots: true },
 ];
 
 const tierIds = (list, tiers) => list.filter((x) => tiers.includes(x.tier)).map((x) => x.id);
@@ -175,7 +174,7 @@ function planBlocked(res, feature, message, listValue) {
 }
 
 const DEFAULT_THEME = {
-  template: 'haveli', logoUrl: '', coverUrl: '', welcome: '', announcement: '', currency: '₹', showVegToggle: true, showSearch: true, qrTheme: 'classic',
+  template: 'haveli', logoUrl: '', coverUrl: '', welcome: '', announcement: '', currency: '₹', showVegToggle: true, showSearch: true, qrTheme: 'scanhere',
   // choices for the premium light designs; empty = the design's own
   headerLook: '', cardLook: '', logoSize: 'l', brandColor: '',
 };
@@ -190,21 +189,35 @@ function seedCatalogue() {
     c.plans = Object.fromEntries(SEED_PLANS.map((p) => [p.id, JSON.parse(JSON.stringify(p))]));
   }
   if (!Array.isArray(c.templates) || !c.templates.length) c.templates = JSON.parse(JSON.stringify(SEED_TEMPLATES));
-  // databases made before the premium light designs: add them once, to every plan that has the top designs
-  if (!c.lightDesignsAdded) {
+  // Ensure all 8 premium light designs exist on existing databases (idempotent)
+  if (!c.lightDesignsAdded || !c.lightDesignsV2Added) {
     for (const id of LIGHT_IDS) if (!c.templates.some((t) => t.id === id)) c.templates.push({ ...SEED_TEMPLATES.find((t) => t.id === id) });
     for (const p of Object.values(c.plans)) if (p.features.templates.includes('luxe')) p.features.templates = [...new Set([...p.features.templates, ...LIGHT_IDS])];
     c.lightDesignsAdded = true;
+    c.lightDesignsV2Added = true;
   }
-  if (!Array.isArray(c.qrThemes) || !c.qrThemes.length) c.qrThemes = JSON.parse(JSON.stringify(SEED_QR_THEMES));
+  // Upgrade QR catalogue once to the 5 distinct standee designs
+  if (!Array.isArray(c.qrThemes) || !c.qrThemes.length || !c.qrThemesV2Added) {
+    c.qrThemes = JSON.parse(JSON.stringify(SEED_QR_THEMES));
+    if (c.plans.starter) c.plans.starter.features.qrThemes = tierIds(SEED_QR_THEMES, ['starter']);
+    if (c.plans.growth) c.plans.growth.features.qrThemes = tierIds(SEED_QR_THEMES, ['starter', 'growth']);
+    if (c.plans.ultra) c.plans.ultra.features.qrThemes = tierIds(SEED_QR_THEMES, ['starter', 'growth', 'ultra']);
+    c.qrThemesV2Added = true;
+  }
   if (!Array.isArray(c.featureCatalog) || !c.featureCatalog.length || c.featureCatalog.some((f) => f.key === 'aiScansPerMonth')) c.featureCatalog = JSON.parse(JSON.stringify(SEED_CATALOG));
   c.settings = { ...SEED_SETTINGS, ...(c.settings || {}) };
   c.adminUpiId = c.adminUpiId || process.env.ADMIN_UPI_ID || '';
   c.adminPhone = c.adminPhone || process.env.ADMIN_PHONE || '+91 9413879444';
   c.payeeName = c.payeeName || c.settings.brandName || 'ScanPlate';
   if (FREE_MODE) {
-    // everything is free: ₹0 on every plan, no trial, no in-app payment links, ScanPlate branding everywhere
-    for (const p of Object.values(c.plans)) p.price = 0;
+    // everything is free: ₹0 on every plan, every design unlocked, no trial, no payment links
+    const allTpls = c.templates.map((t) => t.id);
+    const allQrs = c.qrThemes.map((q) => q.id);
+    for (const p of Object.values(c.plans)) {
+      p.price = 0;
+      p.features.templates = [...allTpls];
+      p.features.qrThemes = [...allQrs];
+    }
     c.settings.trialEnabled = false;
     c.settings.appPaymentLinks = false;
     if (!c.settings.brandName || /qr\s*menu/i.test(c.settings.brandName)) c.settings.brandName = 'ScanPlate';

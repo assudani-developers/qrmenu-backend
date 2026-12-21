@@ -38,10 +38,10 @@ const menu = { categories: [{ name: 'Starters', items: [{ name: 'Paneer Tikka', 
 test('signup starts a trial and returns hosted links; fresh DB has no dummy data', async () => {
   const plans = await call('GET', '/owner/plans');
   assert.deepEqual(plans.plans.map((p) => p.id), ['starter', 'growth', 'ultra']);
-  assert.equal(plans.templates.length, 14);
-  assert.equal(plans.qrThemes.length, 10);
-  assert.deepEqual(plans.plans.map((p) => p.features.templates.length), [3, 6, 14]);
-  assert.deepEqual(plans.plans.map((p) => p.features.qrThemes.length), [3, 6, 10]);
+  assert.equal(plans.templates.length, 18);
+  assert.equal(plans.qrThemes.length, 5);
+  assert.deepEqual(plans.plans.map((p) => p.features.templates.length), [3, 6, 18]);
+  assert.deepEqual(plans.plans.map((p) => p.features.qrThemes.length), [2, 4, 5]);
   assert.deepEqual(plans.plans.map((p) => p.features.photosPerDish), [1, 3, 3]);
   assert.ok(plans.plans.find((p) => p.id === 'ultra').popular);
   assert.ok(!JSON.stringify(plans).includes('customSlug') && !JSON.stringify(plans).includes('aiScansPerMonth'));
@@ -187,10 +187,10 @@ test('plans: unlimited dishes everywhere, locked features return an upgrade hint
   assert.equal(locked.status, 403);
   assert.equal(locked.upgrade, true);
   assert.equal(locked.requiredPlan, 'growth');
-  const qr = await call('PATCH', '/owner/theme', { qrTheme: 'gold' }, growth.token);
+  const qr = await call('PATCH', '/owner/theme', { qrTheme: 'noir_acrylic' }, growth.token);
   assert.equal(qr.requiredPlan, 'ultra');
   assert.equal((await call('PATCH', '/owner/theme', { template: 'nope' }, growth.token)).status, 400);
-  assert.ok((await call('PATCH', '/owner/theme', { qrTheme: 'sunset', template: 'garden', announcement: 'Happy hour 5-7' }, growth.token)).success);
+  assert.ok((await call('PATCH', '/owner/theme', { qrTheme: 'royal_arch', template: 'garden', announcement: 'Happy hour 5-7' }, growth.token)).success);
   const pub = await call('GET', `/menu/${growth.rest.shortId}`);
   assert.equal(pub.restaurant.theme.announcement, 'Happy hour 5-7');
   assert.equal(pub.restaurant.template.id, 'garden');

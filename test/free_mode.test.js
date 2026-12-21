@@ -48,8 +48,8 @@ test('signup without a plan gets every feature, never expires, and cannot be cha
   assert.equal(sub.status, 'active');
   assert.equal(sub.planName, 'Free');
   for (const k of ['ordering', 'analytics', 'customers', 'reservations', 'inventory', 'tableSpecificQr', 'menuScheduling', 'offers', 'addons', 'dishBadges']) assert.equal(sub.features[k], true, k);
-  assert.equal(sub.features.templates.length, 14);
-  assert.equal(sub.features.qrThemes.length, 10);
+  assert.equal(sub.features.templates.length, 18);
+  assert.equal(sub.features.qrThemes.length, 5);
   assert.equal(r.restaurant.pendingPayment, null);
   const pay = await call('POST', '/owner/subscription/checkout-link', { plan: 'ultra' }, r.token);
   assert.equal(pay.status, 400);
