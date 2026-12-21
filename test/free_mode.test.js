@@ -48,7 +48,7 @@ test('signup without a plan gets every feature, never expires, and cannot be cha
   assert.equal(sub.status, 'active');
   assert.equal(sub.planName, 'Free');
   for (const k of ['ordering', 'analytics', 'customers', 'reservations', 'inventory', 'tableSpecificQr', 'menuScheduling', 'offers', 'addons', 'dishBadges']) assert.equal(sub.features[k], true, k);
-  assert.equal(sub.features.templates.length, 10);
+  assert.equal(sub.features.templates.length, 14);
   assert.equal(sub.features.qrThemes.length, 10);
   assert.equal(r.restaurant.pendingPayment, null);
   const pay = await call('POST', '/owner/subscription/checkout-link', { plan: 'ultra' }, r.token);
@@ -74,4 +74,18 @@ test('delete account needs the password, then removes the restaurant and its men
   assert.equal((await call('GET', `/menu/${code}`)).status, 404);
   // the number can sign up again
   assert.equal((await call('POST', '/owner/check-phone', { phone: '9444444444' })).status, 200);
+});
+
+test('owner can customise a premium light design; a new design starts clean', async () => {
+  const r = await signup({ name: 'Look Cafe', ownerName: 'Owner', phone: '9333333344', password: 'secret1' });
+  const set = (b) => call('PATCH', '/owner/theme', b, r.token);
+  const a = await set({ template: 'rajwada', headerLook: 'gulabi', cardLook: 'mogra', logoSize: 's', brandColor: '#1D4E89' });
+  assert.equal(a.status, 200);
+  assert.deepEqual([a.theme.headerLook, a.theme.cardLook, a.theme.logoSize, a.theme.brandColor], ['gulabi', 'mogra', 's', '#1D4E89']);
+  const code = r.restaurant.links.menuUrl.split('/m/')[1];
+  assert.equal((await call('GET', '/menu/' + code)).restaurant.theme.headerLook, 'gulabi');
+  for (const b of [{ headerLook: 'x' }, { cardLook: 7 }, { logoSize: 'xl' }, { brandColor: '#FFFFFF' }]) assert.equal((await set(b)).status, 400);
+  const n = await set({ template: 'poster' });
+  assert.deepEqual([n.theme.headerLook, n.theme.cardLook, n.theme.logoSize, n.theme.brandColor], ['', '', 's', '']);
+  assert.ok((await call('GET', '/owner/plans')).brandColors.length >= 8);
 });

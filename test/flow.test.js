@@ -38,9 +38,9 @@ const menu = { categories: [{ name: 'Starters', items: [{ name: 'Paneer Tikka', 
 test('signup starts a trial and returns hosted links; fresh DB has no dummy data', async () => {
   const plans = await call('GET', '/owner/plans');
   assert.deepEqual(plans.plans.map((p) => p.id), ['starter', 'growth', 'ultra']);
-  assert.equal(plans.templates.length, 10);
+  assert.equal(plans.templates.length, 14);
   assert.equal(plans.qrThemes.length, 10);
-  assert.deepEqual(plans.plans.map((p) => p.features.templates.length), [3, 6, 10]);
+  assert.deepEqual(plans.plans.map((p) => p.features.templates.length), [3, 6, 14]);
   assert.deepEqual(plans.plans.map((p) => p.features.qrThemes.length), [3, 6, 10]);
   assert.deepEqual(plans.plans.map((p) => p.features.photosPerDish), [1, 3, 3]);
   assert.ok(plans.plans.find((p) => p.id === 'ultra').popular);

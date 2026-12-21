@@ -55,7 +55,7 @@ function catalogue() {
   const c = inMemoryData.adminConfig;
   return {
     featureCatalog: S.catalog(), planOrder: S.planOrder(), plans: Object.values(S.getPlans()),
-    templates: S.templates(), qrThemes: S.qrThemes(),
+    templates: S.templates(), qrThemes: S.qrThemes(), brandColors: S.BRAND_COLORS,
     trialEnabled: c.settings.trialEnabled, trialDays: c.settings.trialDays, appPaymentLinks: !S.FREE_MODE && c.settings.appPaymentLinks !== false, freeMode: S.FREE_MODE,
     brandName: c.settings.brandName || 'ScanPlate', websiteUrl: S.menuBaseUrl(),
     support: { phone: c.adminPhone, email: c.supportEmail },
@@ -270,7 +270,22 @@ router.patch('/theme', (req, res) => {
     const tpl = S.templateById(b.template);
     if (!tpl) return bad(res, 'Unknown design');
     if (!(f.templates || []).includes(b.template)) return S.planBlocked(res, 'templates', `The ${tpl.name} design is on the ${S.getPlans()[S.requiredPlanFor('templates', b.template)].name} plan`, b.template);
+    // a new design starts with its own header, dish style and colour
+    if (b.template !== t.template) Object.assign(t, { headerLook: '', cardLook: '', brandColor: '' });
     t.template = b.template;
+  }
+  for (const k of ['headerLook', 'cardLook']) {
+    if (b[k] === undefined) continue;
+    if (b[k] !== '' && !S.LIGHT_IDS.includes(b[k])) return bad(res, 'Unknown style');
+    t[k] = b[k];
+  }
+  if (b.logoSize !== undefined) {
+    if (!['s', 'm', 'l'].includes(b.logoSize)) return bad(res, 'Logo size must be s, m or l');
+    t.logoSize = b.logoSize;
+  }
+  if (b.brandColor !== undefined) {
+    if (b.brandColor !== '' && !S.BRAND_COLORS.includes(b.brandColor)) return bad(res, 'Pick one of the listed colours');
+    t.brandColor = b.brandColor;
   }
   if (b.qrTheme !== undefined) {
     const q = S.qrThemeById(b.qrTheme);

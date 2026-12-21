@@ -9,11 +9,11 @@ test('Catalogue: exactly Starter, Growth and Ultra; Ultra is the best value', ()
   assert.equal(plans.ultra.popular, true);
   assert.equal(plans.growth.popular, false || undefined);
 
-  // designs: 3 / 6 / 10 and each tier includes the one below
-  assert.deepEqual(Object.values(plans).map((p) => p.features.templates.length), [3, 6, 10]);
+  // menu designs: 3 / 6 / 14 and each tier includes the one below
+  assert.deepEqual(Object.values(plans).map((p) => p.features.templates.length), [3, 6, 14]);
   assert.deepEqual(Object.values(plans).map((p) => p.features.qrThemes.length), [3, 6, 10]);
   assert.ok(plans.starter.features.templates.every((t) => plans.growth.features.templates.includes(t)));
-  assert.equal(S.templates().length, 10);
+  assert.equal(S.templates().length, 14);
   assert.equal(S.qrThemes().length, 10);
 
   // starter is a real product: photos, cover, offers banner, social buttons, branding stays
@@ -44,4 +44,16 @@ test('Inventory low-stock reorder maths', () => {
   assert.equal(lowStock.length, 1);
   const reorderQty = Math.max(10, lowStock[0].minStock * 2 - lowStock[0].stock);
   assert.equal(reorderQty * lowStock[0].costPerUnit, 550);
+});
+
+test('a database made before the light designs gets them once, on the top plan only', () => {
+  const { inMemoryData } = require('../src/db');
+  const c = inMemoryData.adminConfig;
+  const light = ['rajwada', 'poster', 'gulabi', 'mogra'];
+  c.templates = c.templates.filter((t) => !light.includes(t.id));
+  for (const p of Object.values(c.plans)) p.features.templates = p.features.templates.filter((id) => !light.includes(id));
+  delete c.lightDesignsAdded;
+  S.seedCatalogue(); S.seedCatalogue();
+  assert.equal(S.templates().length, 14);
+  assert.deepEqual(Object.values(S.getPlans()).map((p) => p.features.templates.length), [3, 6, 14]);
 });

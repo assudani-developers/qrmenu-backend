@@ -35,7 +35,15 @@ const SEED_TEMPLATES = [
   { id: 'maharaja', tier: 'ultra', name: 'Maharaja', blurb: 'Royal plum with gold leaf', primary: '#E0B65A', accent: '#FCE7B2', background: '#1E0E24', surface: '#2A1532', text: '#FBF4FF', muted: '#C3A9CC', font: 'elegant', radius: 18, layout: 'cards', header: 'hero', dark: true },
   { id: 'coastal', tier: 'ultra', name: 'Konkan Coast', blurb: 'Sea teal & coral, breezy', primary: '#F97366', accent: '#0F4C5C', background: '#F1F8F8', surface: '#FFFFFF', text: '#0B2E36', muted: '#4F7179', font: 'rounded', radius: 22, layout: 'grid', header: 'hero', dark: false },
   { id: 'neon', tier: 'ultra', name: 'Midnight Neon', blurb: 'Night-out glow for bars & lounges', primary: '#22D3EE', accent: '#C084FC', background: '#0A0A14', surface: '#13131F', text: '#EEF2FF', muted: '#9CA3C4', font: 'display', radius: 20, layout: 'cards', header: 'band', dark: true },
+  // ---- Premium light (+4). `look` is drawn by the guest menu; font/layout/header are what older app versions preview.
+  { id: 'rajwada', tier: 'ultra', name: 'Rajwada', blurb: 'White, maroon & gold with palace arches', primary: '#7A2410', accent: '#C8912E', background: '#FFFCF6', surface: '#FFFFFF', text: '#3A150A', muted: '#7A5A4C', font: 'serif', radius: 18, layout: 'list', header: 'centered', dark: false, look: 'rajwada' },
+  { id: 'poster', tier: 'ultra', name: 'Pizza Poster', blurb: 'Bold yellow, navy & red street poster', primary: '#D23A1E', accent: '#FFC629', background: '#FFFFFF', surface: '#FFFFFF', text: '#14244B', muted: '#55607C', font: 'display', radius: 12, layout: 'list', header: 'band', dark: false, look: 'poster' },
+  { id: 'gulabi', tier: 'ultra', name: 'Gulabi Mahal', blurb: 'Jaipur pink, a printed menu card feel', primary: '#A81D4D', accent: '#DE9A3A', background: '#FFF1F0', surface: '#FFFFFF', text: '#451026', muted: '#80566A', font: 'elegant', radius: 22, layout: 'list', header: 'centered', dark: false, look: 'gulabi' },
+  { id: 'mogra', tier: 'ultra', name: 'Mogra Green', blurb: 'Fresh green with round plated photos', primary: '#1F7A3F', accent: '#F2B705', background: '#EDF5E9', surface: '#FFFFFF', text: '#16331F', muted: '#557060', font: 'rounded', radius: 24, layout: 'grid', header: 'centered', dark: false, look: 'mogra' },
 ];
+const LIGHT_IDS = ['rajwada', 'poster', 'gulabi', 'mogra'];
+/** Brand colours an owner can give a premium light design. Every one is dark enough for white text. */
+const BRAND_COLORS = ['#7A2410', '#B3261E', '#C2410C', '#A81D4D', '#6B2C91', '#1D4E89', '#0F6B6B', '#1F7A3F', '#5B4A12', '#26262B'];
 
 const SEED_QR_THEMES = [
   // fg = code colour, bg/bg2 = card gradient, ink = text on card, frame = border colour, dots = round modules
@@ -168,6 +176,8 @@ function planBlocked(res, feature, message, listValue) {
 
 const DEFAULT_THEME = {
   template: 'haveli', logoUrl: '', coverUrl: '', welcome: '', announcement: '', currency: '₹', showVegToggle: true, showSearch: true, qrTheme: 'classic',
+  // choices for the premium light designs; empty = the design's own
+  headerLook: '', cardLook: '', logoSize: 'l', brandColor: '',
 };
 
 /** Seed or repair the catalogue in the database (idempotent). Old plans (elite/master) are folded into Ultra. */
@@ -180,6 +190,12 @@ function seedCatalogue() {
     c.plans = Object.fromEntries(SEED_PLANS.map((p) => [p.id, JSON.parse(JSON.stringify(p))]));
   }
   if (!Array.isArray(c.templates) || !c.templates.length) c.templates = JSON.parse(JSON.stringify(SEED_TEMPLATES));
+  // databases made before the premium light designs: add them once, to every plan that has the top designs
+  if (!c.lightDesignsAdded) {
+    for (const id of LIGHT_IDS) if (!c.templates.some((t) => t.id === id)) c.templates.push({ ...SEED_TEMPLATES.find((t) => t.id === id) });
+    for (const p of Object.values(c.plans)) if (p.features.templates.includes('luxe')) p.features.templates = [...new Set([...p.features.templates, ...LIGHT_IDS])];
+    c.lightDesignsAdded = true;
+  }
   if (!Array.isArray(c.qrThemes) || !c.qrThemes.length) c.qrThemes = JSON.parse(JSON.stringify(SEED_QR_THEMES));
   if (!Array.isArray(c.featureCatalog) || !c.featureCatalog.length || c.featureCatalog.some((f) => f.key === 'aiScansPerMonth')) c.featureCatalog = JSON.parse(JSON.stringify(SEED_CATALOG));
   c.settings = { ...SEED_SETTINGS, ...(c.settings || {}) };
@@ -441,7 +457,7 @@ function priceWithCoupon(planId, code) {
 
 module.exports = {
   FREE_MODE, TRIAL_DAYS, DAY, PLAN_ORDER, planOrder, catalog, templates, qrThemes, templateById, qrThemeById, requiredPlanFor, planBlocked, templateList, DEFAULT_THEME, getPlans, migrateAll, migrateRestaurant, subscriptionState, seedCatalogue,
-  SEED_PLANS, SEED_TEMPLATES, SEED_QR_THEMES, SEED_CATALOG,
+  LIGHT_IDS, BRAND_COLORS, SEED_PLANS, SEED_TEMPLATES, SEED_QR_THEMES, SEED_CATALOG,
   isMenuLive, slugify, uniqueSlug, uniqueShortId, publicLinks, menuBaseUrl, createRestaurant,
   hashPassword, verifyPassword, findCoupon, priceWithCoupon,
 };
