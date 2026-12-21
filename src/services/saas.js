@@ -200,6 +200,7 @@ function seedCatalogue() {
   if (!Array.isArray(c.featureCatalog) || !c.featureCatalog.length || c.featureCatalog.some((f) => f.key === 'aiScansPerMonth')) c.featureCatalog = JSON.parse(JSON.stringify(SEED_CATALOG));
   c.settings = { ...SEED_SETTINGS, ...(c.settings || {}) };
   c.adminUpiId = c.adminUpiId || process.env.ADMIN_UPI_ID || '';
+  c.adminPhone = c.adminPhone || process.env.ADMIN_PHONE || '+91 9413879444';
   c.payeeName = c.payeeName || c.settings.brandName || 'ScanPlate';
   if (FREE_MODE) {
     // everything is free: ₹0 on every plan, no trial, no in-app payment links, ScanPlate branding everywhere
