@@ -51,7 +51,7 @@ const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
 const emit = (room, ev, data) => { if (io) io.to(room).emit(ev, data); };
 
 /** Public, customer-safe view of an order. */
-const publicOrder = (o) => ({ id: o.id, token: o.token, status: o.status, tableNumber: o.tableNumber, totalAmount: o.totalAmount });
+const publicOrder = (o) => ({ id: o.id, token: o.token, status: o.status, tableNumber: o.tableNumber, totalAmount: o.totalAmount, orderType: o.orderType || 'dine_in', payment: o.payment });
 
 module.exports = {
   init,

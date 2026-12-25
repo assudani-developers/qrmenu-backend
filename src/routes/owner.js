@@ -55,6 +55,7 @@ function catalogue() {
   return {
     featureCatalog: S.catalog(), planOrder: S.planOrder(), plans: Object.values(S.getPlans()),
     templates: S.templates(), qrThemes: S.qrThemes(), brandColors: S.BRAND_COLORS,
+    signupsOpen: c.settings.signupsOpen !== false,
     trialEnabled: c.settings.trialEnabled, trialDays: c.settings.trialDays, appPaymentLinks: !S.FREE_MODE && c.settings.appPaymentLinks !== false, freeMode: S.FREE_MODE,
     brandName: c.settings.brandName || 'ScanPlate', websiteUrl: S.menuBaseUrl(),
     support: { phone: c.adminPhone, email: c.supportEmail },
@@ -70,16 +71,20 @@ router.post('/coupons/validate', (req, res) => {
 });
 
 /* ---------- auth ---------- */
+const SIGNUPS_CLOSED = 'New accounts are created by our team only. Please contact support to get your login.';
+/** Strip formatting and Indian country/trunk prefix (+91, 91, 0) when a 10-digit mobile follows. */
+const cleanMobile = (v) => String(v || '').replace(/\D/g, '').replace(/^(?:91|0)+(?=\d{10}$)/, '');
 /** Pre-signup phone check: verify number is valid and available before merchant proceeds through wizard. */
 router.post('/check-phone', authLimiter, (req, res) => {
-  const cleanPhone = String(req.body?.phone || '').replace(/\D/g, '');
+  if (inMemoryData.adminConfig.settings.signupsOpen === false) return bad(res, SIGNUPS_CLOSED, 403);
+  const cleanPhone = cleanMobile(req.body?.phone);
   if (cleanPhone.length !== 10) {
     return bad(res, 'Mobile number must be exactly 10 digits', 422);
   }
   if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
     return bad(res, 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8 or 9', 422);
   }
-  const exists = inMemoryData.restaurants.some((r) => String(r.phone || '').replace(/\D/g, '') === cleanPhone);
+  const exists = inMemoryData.restaurants.some((r) => cleanMobile(r.phone) === cleanPhone);
   if (exists) {
     return res.status(409).json({ success: false, available: false, message: 'This mobile number is already registered. Please sign in.' });
   }
@@ -90,9 +95,9 @@ router.post('/check-phone', authLimiter, (req, res) => {
 const OTP = require('../services/otp');
 const findByLogin = (id) => {
   const v = String(id || '').trim().toLowerCase();
-  const digits = v.replace(/\D/g, '');
+  const digits = cleanMobile(v);
   return inMemoryData.restaurants.find((x) =>
-    (digits.length === 10 && String(x.phone || '').replace(/\D/g, '') === digits) ||
+    (digits.length === 10 && cleanMobile(x.phone) === digits) ||
     (v.includes('@') && String(x.email || '').trim().toLowerCase() === v)
   );
 };
@@ -105,19 +110,11 @@ const sent = (res, r, email, extra = {}) => {
 /** Forgot password / OTP login: code goes to the email on the account (found by mobile number or email). */
 router.post('/forgot-password', authLimiter, async (req, res) => {
   const { login, email } = req.body || {};
-  let r = findByLogin(login);
-  if (!r && email) r = findByLogin(email);
+  const r = findByLogin(login) || findByLogin(email);
   if (!r) return bad(res, 'No account found with this mobile number or email', 404);
-  let targetEmail = r.email;
-  if (!targetEmail) {
-    if (email && OTP.validEmail(email)) {
-      targetEmail = OTP.cleanEmail(email);
-      r.email = targetEmail;
-      persistDb();
-    } else {
-      return res.status(422).json({ success: false, needEmail: true, message: 'Please provide your email address to receive your verification code.' });
-    }
-  }
+  // Never accept an address from this (signed-out) request: whoever knows the mobile number could take the account over.
+  const targetEmail = r.email;
+  if (!targetEmail) return res.status(422).json({ success: false, needEmail: true, message: 'There is no email on this account. Please contact support to reset your password.' });
   sent(res, await OTP.send('reset', r.id, targetEmail, r.ownerName), targetEmail, { sentEmail: OTP.mask(targetEmail) });
 });
 
@@ -142,17 +139,17 @@ router.post('/reset-password', authLimiter, (req, res) => {
 router.post('/signup', (req, res) => {
   const { name, ownerName, phone, password, city, plan, cuisine, couponCode, email, startTrial, ref } = req.body || {};
   const settings = inMemoryData.adminConfig.settings;
-  if (!settings.signupsOpen) return bad(res, 'Signups are temporarily closed', 403);
+  if (settings.signupsOpen === false) return bad(res, SIGNUPS_CLOSED, 403);
   if (!name || String(name).trim().length < 2) return bad(res, 'Enter your restaurant name');
   if (!ownerName || String(ownerName).trim().length < 2) return bad(res, 'Enter your name');
-  const cleanPhone = String(phone || '').replace(/\D/g, '');
+  const cleanPhone = cleanMobile(phone);
   if (cleanPhone.length !== 10) return bad(res, 'Mobile number must be exactly 10 digits', 422);
   if (!/^[6-9]\d{9}$/.test(cleanPhone)) return bad(res, 'Enter a valid 10-digit Indian mobile number', 422);
   if (!password || String(password).length < 6) return bad(res, 'Password must be at least 6 characters');
   if (!OTP.validEmail(email)) return bad(res, 'Enter a valid email address', 422);
   if (inMemoryData.restaurants.some((x) => x.email === OTP.cleanEmail(email))) return bad(res, 'This email is already used by another restaurant. Sign in instead.', 409);
   if (!S.FREE_MODE && !S.getPlans()[plan]) return bad(res, 'Choose a plan');
-  if (inMemoryData.restaurants.some((r) => String(r.phone || '').replace(/\D/g, '') === cleanPhone)) {
+  if (inMemoryData.restaurants.some((r) => cleanMobile(r.phone) === cleanPhone)) {
     return bad(res, 'This mobile number is already registered. Please sign in.', 409);
   }
   const shouldStartTrial = S.FREE_MODE || startTrial !== false;
@@ -212,8 +209,13 @@ router.post('/signup', (req, res) => {
 
 router.post('/login', (req, res) => {
   const { phone, password } = req.body || {};
-  const clean = String(phone || '').replace(/\s/g, '');
-  const r = inMemoryData.restaurants.find((x) => x.owner && String(x.phone).replace(/\s/g, '') === clean);
+  const rawClean = String(phone || '').replace(/\s/g, '');
+  const norm = cleanMobile(phone);
+  const r = inMemoryData.restaurants.find((x) => {
+    if (!x.owner) return false;
+    if (norm.length === 10 && cleanMobile(x.phone) === norm) return true;
+    return rawClean.length > 0 && String(x.phone || '').replace(/\s/g, '') === rawClean;
+  });
   if (!r || !S.verifyPassword(password, r.owner)) return bad(res, 'Wrong mobile number or password', 401);
   return res.json({ success: true, token: generateToken({ role: 'owner', restaurantId: r.id }), restaurant: summary(r) });
 });
@@ -658,6 +660,7 @@ router.post('/subscription/checkout-link', (req, res) => {
 
 /* ---------- orders / kitchen (Growth & Ultra) ---------- */
 const { calculateOrderBill } = require('../utils/calculator');
+const { phoneKey } = require('../services/crm');
 function needOrdering(req, res, next) {
   if (!S.subscriptionState(req.rest).features.ordering) return S.planBlocked(res, 'ordering', 'Table ordering & the live kitchen screen are on Growth and Ultra');
   next();
@@ -720,6 +723,7 @@ router.get('/customers', (req, res) => {
     if (!map.has(key)) {
       map.set(key, {
         id: key,
+        identifier: key, // the app deletes a guest's history by this
         name,
         phone: phone || '',
         guestId: guestId || '',
@@ -734,7 +738,10 @@ router.get('/customers', (req, res) => {
     if (o.status !== 'cancelled') c.totalSpent += (o.totalAmount || 0);
     c.orders.push({ id: o.id, token: o.token, tableNumber: o.tableNumber, totalAmount: o.totalAmount, status: o.status, payment: o.payment, createdAt: o.createdAt });
   }
-  res.json({ success: true, customers: Array.from(map.values()).sort((a, b) => (b.lastOrderAt || '').localeCompare(a.lastOrderAt || '')) });
+  const list = Array.from(map.values()).sort((a, b) => (b.lastOrderAt || '').localeCompare(a.lastOrderAt || ''));
+  // total / repeat / visits / spend / lastAt keep the Customers screen of already-installed app versions working
+  for (const c of list) Object.assign(c, { visits: c.totalOrders, spend: Math.round(c.totalSpent), lastAt: c.lastOrderAt, favourite: '' });
+  res.json({ success: true, customers: list, total: list.length, repeat: list.filter((c) => c.totalOrders > 1).length });
 });
 router.delete('/customers/:identifier', (req, res) => {
   if (!S.subscriptionState(req.rest).features.customers) return S.planBlocked(res, 'customers');
@@ -753,8 +760,9 @@ router.delete('/customers/:identifier', (req, res) => {
 /** Staff / waiter punches an order for a table. */
 router.post('/orders', needOrdering, async (req, res) => {
   const r = req.rest;
-  const { tableNumber, items, customerNotes } = req.body || {};
+  const { tableNumber, items, customerNotes, name, phone } = req.body || {};
   if (!tableNumber) return bad(res, 'Choose a table');
+  if (phone && !phoneKey(phone)) return bad(res, 'Enter a valid 10-digit mobile number');
   if (!Array.isArray(items) || !items.length) return bad(res, 'Add at least one dish');
   const lines = [];
   for (const it of items) {
@@ -767,7 +775,7 @@ router.post('/orders', needOrdering, async (req, res) => {
   const billing = calculateOrderBill({ items: lines, taxRatePercent: r.taxPercent || 0, discountPercent: 0 });
   const order = await withTableLock(`${r.id}_${tableNumber}`, async () => {
     r.orderSeq = (r.orderSeq || 0) + 1;
-    const o = { id: `${r.shortId}-${r.orderSeq}`, token: r.orderSeq, trackKey: '', restaurantId: r.id, tableNumber: String(tableNumber), customer: { name: 'Walk-in', phone: '' }, status: 'pending', items: lines, billing, totalAmount: billing.grandTotal, customerNotes: customerNotes || null, orderType: String(tableNumber) === 'Takeaway' ? 'takeaway' : 'dine_in', payment: { status: 'unpaid', method: null }, source: 'staff', createdAt: new Date().toISOString() };
+    const o = { id: `${r.shortId}-${r.orderSeq}`, token: r.orderSeq, trackKey: '', restaurantId: r.id, tableNumber: String(tableNumber), customer: { name: String(name || '').trim().slice(0, 60) || 'Walk-in', phone: phoneKey(phone) }, status: 'pending', items: lines, billing, totalAmount: billing.grandTotal, customerNotes: customerNotes || null, orderType: String(tableNumber) === 'Takeaway' ? 'takeaway' : 'dine_in', payment: { status: 'unpaid', method: null }, source: 'staff', createdAt: new Date().toISOString() };
     inMemoryData.orders.unshift(o);
     persistDb();
     RT.orderNew(r, o);
@@ -992,6 +1000,7 @@ router.post('/grievances', async (req, res) => {
 });
 
 router.use(require('./ownerOps'));
+router.use(require('./ownerCrm'));
 router.use(require('./ownerAdvanced'));
 
 module.exports = router;

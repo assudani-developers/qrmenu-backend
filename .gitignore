@@ -12,6 +12,7 @@ data/vault/uploads/*
 data/vault/audit_ledger.jsonl
 data/backups/daily/*
 data/tessdata/*
+data/.jwt-secret
 
 # Python OCR
 __pycache__/

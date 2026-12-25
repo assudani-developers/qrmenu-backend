@@ -10,9 +10,16 @@ const RT = require('../services/realtime');
 const router = express.Router();
 const bad = (res, msg, code = 400) => res.status(code).json({ success: false, message: msg });
 const cfgAdmin = () => inMemoryData.adminConfig.admin || null;
+const { isPublished } = require('../services/secrets');
+const { authLimiter } = require('../middleware/rateLimiter');
 const ADMIN_EMAIL = () => (cfgAdmin()?.email || cfgAdmin()?.username || process.env.ADMIN_EMAIL || 'piyushassudani').toLowerCase();
-const ADMIN_PASSWORD = () => process.env.ADMIN_PASSWORD || '9413879444';
-const checkPassword = (pw) => (cfgAdmin()?.hash ? S.verifyPassword(pw, cfgAdmin()) : (safeEq(pw || '', ADMIN_PASSWORD()) || safeEq(pw || '', '9413879444')));
+/** The password saved from the console wins; until then ADMIN_PASSWORD. There is no built-in password. */
+const checkPassword = (pw) => {
+  if (!pw || isPublished(pw)) return false;
+  return cfgAdmin()?.hash ? S.verifyPassword(pw, cfgAdmin()) : !!process.env.ADMIN_PASSWORD && safeEq(pw, process.env.ADMIN_PASSWORD);
+};
+const envPasswordReady = () => !!process.env.ADMIN_PASSWORD && !isPublished(process.env.ADMIN_PASSWORD);
+if (!cfgAdmin()?.hash && !envPasswordReady()) console.warn('[Security] Admin sign-in is off: set ADMIN_PASSWORD to a private password (not the old default) and restart.');
 
 const safeEq = (a, b) => {
   const x = crypto.createHash('sha256').update(String(a)).digest();
@@ -20,21 +27,27 @@ const safeEq = (a, b) => {
   return crypto.timingSafeEqual(x, y);
 };
 
-router.post('/login', (req, res) => {
+router.post('/login', authLimiter, (req, res) => {
   const { email, username, password } = req.body || {};
   const user = String(username || email || '').trim().toLowerCase();
-  const validUser = safeEq(user, ADMIN_EMAIL()) || 
-                    safeEq(user, 'piyushassudani') || 
-                    safeEq(user, 'admin@qrmenu.pro') || 
-                    safeEq(user, 'piyushassudani@gmail.com');
-  if (validUser && checkPassword(password)) {
+  const isOwner = safeEq(user, ADMIN_EMAIL());
+  if (isOwner && isPublished(password)) {
+    // if that is what was saved from the console, drop it: ADMIN_PASSWORD is then the way back in
+    if (cfgAdmin()?.hash && S.verifyPassword(password, cfgAdmin())) {
+      const { hash, salt, ...rest } = cfgAdmin();
+      inMemoryData.adminConfig.admin = rest;
+      persistDb();
+    }
+    return bad(res, 'The old default password no longer works. Set a private ADMIN_PASSWORD on the server, restart it, and sign in with that.', 403);
+  }
+  if (isOwner && checkPassword(password)) {
     return res.json({ success: true, token: generateToken({ role: 'superadmin', email: user, name: 'Super Admin' }), email: user, role: 'superadmin', name: 'Super Admin' });
   }
 
   // Check Sub-Admin accounts
   const subAdmins = inMemoryData.subAdmins || [];
   const sub = subAdmins.find((s) => s.isActive !== false && (String(s.username || '').toLowerCase() === user || String(s.email || '').toLowerCase() === user));
-  if (sub && S.verifyPassword(password, sub)) {
+  if (sub && password && S.verifyPassword(String(password), sub)) {
     const token = generateToken({ id: sub.id, role: 'subadmin', email: sub.email, username: sub.username, name: sub.name, permissions: sub.permissions });
     recordActivity('login', 'Sub-admin signed in', `${sub.name} (${sub.username}) signed in to console.`, { id: sub.id, name: sub.name, role: 'subadmin' });
     return res.json({ success: true, token, email: sub.email, username: sub.username, role: 'subadmin', name: sub.name, permissions: sub.permissions });
@@ -50,6 +63,13 @@ router.use((req, res, next) => {
   try {
     const p = jwt.verify(token, JWT_SECRET);
     if (p.role !== 'superadmin' && p.role !== 'subadmin') return bad(res, 'Admins only', 403);
+    if (p.role === 'subadmin') {
+      // always the current account, so switching someone off or changing access works at once, not when their token ends
+      const live = (inMemoryData.subAdmins || []).find((s) => s.id === p.id);
+      if (!live || live.isActive === false) return bad(res, 'This staff account is no longer active', 401);
+      p.permissions = live.permissions || {};
+      p.name = live.name;
+    }
     req.admin = p;
     next();
   } catch (_) { return bad(res, 'Session expired', 401); }
@@ -57,12 +77,84 @@ router.use((req, res, next) => {
 
 const can = (req, perm) => {
   if (req.admin.role === 'superadmin') return true;
-  return !!(req.admin.permissions && req.admin.permissions[perm]);
+  return req.admin.permissions?.[perm] === true;
 };
-const guardPerm = (perm) => (req, res, next) => {
-  if (can(req, perm)) return next();
-  return bad(res, `Access denied: permission '${perm}' required for sub-admin`, 403);
-};
+
+/**
+ * What a sub-admin needs for each route. ANY = every signed-in sub-admin.
+ * A route that is not listed here is for the main admin only, so a new route can never be open by accident.
+ */
+const ANY = 'any';
+const ACCESS = [
+  ['GET', '/me', ANY],
+  ['GET', '/overview', ANY], // money and restaurant details are left out without the matching permission
+  ['GET', '/plans', ANY],
+  ['GET', '/settings', ANY],
+  ['GET', '/restaurants', 'restaurants_view'],
+  ['GET', '/restaurants/:id', 'restaurants_view'],
+  ['POST', '/restaurants', 'restaurants_create'],
+  ['POST', '/restaurants/bulk', ANY], // checks the permission of the chosen action itself
+  ['PATCH', '/restaurants/:id', 'restaurants_edit'],
+  ['PATCH', '/restaurants/:id/toggle-status', 'restaurants_edit'],
+  ['POST', '/restaurants/:id/subscription', 'restaurants_edit'],
+  ['POST', '/restaurants/:id/reset-password', 'restaurants_edit'],
+  ['POST', '/restaurants/:id/items', 'restaurants_edit'],
+  ['PATCH', '/restaurants/:id/items/:item', 'restaurants_edit'],
+  ['DELETE', '/restaurants/:id/items/:item', 'restaurants_edit'],
+  ['DELETE', '/restaurants/:id', 'restaurants_delete'],
+  ['GET', '/orders', 'orders_view'],
+  ['GET', '/feedbacks', 'orders_view'],
+  ['PATCH', '/orders/:id/status', 'restaurants_edit'],
+  ['DELETE', '/orders/:id', 'restaurants_delete'],
+  ['DELETE', '/feedbacks/:id', 'restaurants_delete'],
+  ['GET', '/payments', 'payments_view'],
+  ['POST', '/payments', 'payments_verify'],
+  ['POST', '/payments/:id/verify', 'payments_verify'],
+  ['POST', '/payments/:id/reject', 'payments_verify'],
+  ['DELETE', '/payments/:id', 'payments_delete'],
+  ['GET', '/coupons', 'coupons_view'],
+  ['POST', '/coupons', 'coupons_manage'],
+  ['PATCH', '/coupons/:id', 'coupons_manage'],
+  ['DELETE', '/coupons/:id', 'coupons_manage'],
+  ['GET', '/leads', 'restaurants_view'],
+  ['PATCH', '/leads/:id', 'restaurants_edit'],
+  ['DELETE', '/leads/:id', 'restaurants_delete'],
+  ['GET', '/push/key', 'payments_view'], // these alerts carry payments
+  ['POST', '/push/subscribe', 'payments_view'],
+  ['POST', '/push/unsubscribe', ANY],
+  ['PUT', '/settings', 'settings_manage'],
+  ['PUT', '/plans/:id', 'settings_manage'],
+  ['PUT', '/catalog/:kind/:id', 'settings_manage'],
+  ['POST', '/push/test', 'settings_manage'],
+  ['POST', '/test-email', 'settings_manage'],
+  ['POST', '/notify', 'settings_manage'],
+  ['GET', '/activities', 'settings_manage'],
+  ['POST', '/backup', 'settings_manage'],
+  ['GET', '/links', 'settings_manage'],
+  ['POST', '/links', 'settings_manage'],
+  ['PATCH', '/links/:id', 'settings_manage'],
+  ['POST', '/links/:id/reset', 'settings_manage'],
+  ['DELETE', '/links/:id', 'settings_manage'],
+  ['GET', '/subadmins', 'settings_manage'],
+  ['GET', '/subadmins/logs', 'settings_manage'],
+  ['GET', '/subadmins/stats', 'settings_manage'],
+  ['POST', '/subadmins', 'settings_manage'],
+  ['PATCH', '/subadmins/:id', 'settings_manage'],
+  ['DELETE', '/subadmins/:id', 'settings_manage'],
+].map(([method, path, perm]) => ({ method, perm, exact: !path.includes(':'), re: new RegExp(`^${path.replace(/:\w+/g, '[^/]+')}$`, 'i') }));
+
+router.use((req, res, next) => {
+  if (req.admin.role === 'superadmin') return next();
+  const method = req.method === 'HEAD' ? 'GET' : req.method;
+  const path = req.path.replace(/(.)\/$/, '$1');
+  const hits = ACCESS.filter((a) => a.method === method && a.re.test(path));
+  const rule = hits.find((a) => a.exact) || hits[0];
+  if (!rule) return bad(res, 'Only the main admin can do this', 403);
+  if (rule.perm !== ANY && !can(req, rule.perm)) return bad(res, `You do not have permission for this (${rule.perm}). Ask the main admin.`, 403);
+  next();
+});
+
+router.get('/me', (req, res) => res.json({ success: true, role: req.admin.role, name: req.admin.name, permissions: req.admin.role === 'superadmin' ? null : req.admin.permissions }));
 
 const row = (r) => {
   const sub = S.subscriptionState(r);
@@ -105,13 +197,13 @@ router.get('/overview', (req, res) => {
     kpis: {
       restaurants: rs.length, active: states.filter((x) => x.s.status === 'active' && x.r.isActive).length,
       trials: states.filter((x) => x.s.status === 'trial').length, expired: states.filter((x) => x.s.status === 'expired').length,
-      suspended: rs.filter((r) => !r.isActive).length, mrr, revenue, totalScans: rs.reduce((n, r) => n + (r.totalScans || 0), 0),
+      suspended: rs.filter((r) => !r.isActive).length, mrr: can(req, 'payments_view') ? mrr : 0, revenue: can(req, 'payments_view') ? revenue : 0, totalScans: rs.reduce((n, r) => n + (r.totalScans || 0), 0),
       pendingPayments: inMemoryData.payments.filter((p) => p.status === 'pending').length,
       newLeads: inMemoryData.leads.filter((l) => l.status === 'new').length,
       trialsEndingSoon: states.filter((x) => x.s.status === 'trial' && x.s.daysLeft <= 2).length,
     },
-    signups, scans, planDistribution: dist, recentActivities: inMemoryData.activities.slice(0, 12),
-    expiringSoon: states.filter((x) => x.s.daysLeft <= 3 && x.s.status !== 'expired').map((x) => row(x.r)).slice(0, 8),
+    signups, scans, planDistribution: dist, recentActivities: can(req, 'settings_manage') ? inMemoryData.activities.slice(0, 12) : [],
+    expiringSoon: !can(req, 'restaurants_view') ? [] : states.filter((x) => x.s.daysLeft <= 3 && x.s.status !== 'expired').map((x) => row(x.r)).slice(0, 8),
   });
 });
 
@@ -125,25 +217,48 @@ router.get('/restaurants/:id', (req, res) => {
   res.json({ success: true, restaurant: {
     ...row(r), categories: r.categories, items: r.items, tables: r.tables, phone: r.phone, googleReviewUrl: r.googleReviewUrl, scanDaily: r.scanDaily || {},
     gstin: r.gstin, fssai: r.fssai, openingHours: r.openingHours, about: r.about, social: r.social, store: r.store, taxPercent: r.taxPercent || 0,
-    payments: inMemoryData.payments.filter((p) => p.restaurantId === r.id),
-    orders: orders.slice(0, 50), orderRevenue: orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + (o.totalAmount || 0), 0),
-    feedbacks: inMemoryData.feedbacks.filter((f) => f.restaurantId === r.id).slice(0, 30),
+    payments: can(req, 'payments_view') ? inMemoryData.payments.filter((p) => p.restaurantId === r.id) : [],
+    orders: can(req, 'orders_view') ? orders.slice(0, 50) : [], orderRevenue: !can(req, 'orders_view') ? 0 : orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + (o.totalAmount || 0), 0),
+    feedbacks: can(req, 'orders_view') ? inMemoryData.feedbacks.filter((f) => f.restaurantId === r.id).slice(0, 30) : [],
     notifications: (r.notifications || []).slice(0, 20),
   } });
 });
 
+/** Login ids must be a 10-digit mobile nobody else uses, or the owner could never sign in. */
+const cleanMobile = (v) => String(v || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+const phoneProblem = (phone, exceptId) => {
+  if (!/^[6-9]\d{9}$/.test(phone)) return ['Enter a valid 10-digit mobile number (this is the owner’s login)', 422];
+  if (inMemoryData.restaurants.some((x) => x.id !== exceptId && cleanMobile(x.phone) === phone)) return ['This mobile number already has an account', 409];
+  return null;
+};
+const newPassword = () => Array.from(crypto.randomBytes(10), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+
+/** Create an owner account (works even while public sign-ups are closed). The password is returned once and never stored in plain text. */
 router.post('/restaurants', (req, res) => {
-  const { name, ownerName, phone, city, plan, password, cuisine } = req.body || {};
-  if (!name) return bad(res, 'Restaurant name required');
-  const r = S.createRestaurant({ name, ownerName, phone, city, plan, password: password || undefined, cuisine });
-  recordActivity('restaurant', 'Restaurant created by admin', `${r.name} added on ${r.subscription.plan}.`);
-  res.status(201).json({ success: true, restaurant: row(r) });
+  const { name, ownerName, city, plan, cuisine } = req.body || {};
+  if (!String(name || '').trim()) return bad(res, 'Restaurant name required');
+  const phone = cleanMobile(req.body.phone);
+  const problem = phoneProblem(phone);
+  if (problem) return bad(res, ...problem);
+  const email = String(req.body.email || '').trim().toLowerCase();
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad(res, 'Enter a valid email', 422);
+  if (email && inMemoryData.restaurants.some((x) => x.email === email)) return bad(res, 'This email is already used by another restaurant', 409);
+  const password = String(req.body.password || '') || newPassword();
+  if (password.length < 6) return bad(res, 'Password must be at least 6 characters', 422);
+  const r = S.createRestaurant({ name, ownerName: String(ownerName || '').trim(), phone, city, plan, password, cuisine, email });
+  recordActivity('restaurant', 'Restaurant created by admin', `${r.name} added on ${r.subscription.plan}.`, { id: req.admin.id || 'superadmin', name: req.admin.name || req.admin.email, role: req.admin.role });
+  res.status(201).json({ success: true, restaurant: row(r), credentials: { phone, password, loginUrl: `${S.menuBaseUrl()}/app/` } });
 });
 
 router.patch('/restaurants/:id', (req, res) => {
   const r = find(req.params.id);
   if (!r) return bad(res, 'Not found', 404);
   const b = req.body || {};
+  if (typeof b.phone === 'string' && cleanMobile(b.phone) !== cleanMobile(r.phone)) {
+    const problem = phoneProblem(cleanMobile(b.phone), r.id);
+    if (problem) return bad(res, ...problem);
+    b.phone = cleanMobile(b.phone);
+  }
   for (const k of ['name', 'ownerName', 'phone', 'city', 'cuisine', 'tagline', 'upiId', 'googleReviewUrl', 'email', 'address', 'openingHours', 'fssai', 'gstin', 'about']) if (typeof b[k] === 'string') r[k] = b[k].trim();
   if (b.social && typeof b.social === 'object') r.social = { ...r.social, ...b.social };
   if (Array.isArray(b.tables)) r.tables = [...new Set(b.tables.map((t) => String(t).trim()).filter(Boolean))].slice(0, 200);
@@ -411,6 +526,7 @@ router.put('/settings', (req, res) => {
   for (const k of ['adminUpiId', 'adminPhone', 'supportEmail', 'payeeName']) if (typeof b[k] === 'string') c[k] = b[k].trim();
   if (typeof b.brandName === 'string' && b.brandName.trim()) c.settings.brandName = b.brandName.trim().slice(0, 40);
   if (b.trialDays !== undefined) c.settings.trialDays = Math.max(0, Math.min(90, Number(b.trialDays) || 0));
+  if (typeof b.signupsOpen === 'boolean' && b.signupsOpen !== c.settings.signupsOpen) recordActivity('system', b.signupsOpen ? 'Public sign-ups opened' : 'Public sign-ups closed', b.signupsOpen ? 'Anyone can create an account.' : 'Only admins can create accounts now.', { id: req.admin.id || 'superadmin', name: req.admin.name || req.admin.email, role: req.admin.role });
   for (const k of ['trialEnabled', 'signupsOpen', 'maintenanceMode', 'appPaymentLinks']) if (typeof b[k] === 'boolean') c.settings[k] = b[k];
   persistDb();
   res.json({ success: true });
@@ -541,6 +657,7 @@ router.post('/notify', (req, res) => {
 router.get('/activities', (req, res) => res.json({ success: true, activities: inMemoryData.activities }));
 router.post('/account', (req, res) => {
   const { currentPassword, email, newPassword } = req.body || {};
+  if (newPassword && isPublished(newPassword)) return bad(res, 'That password is public. Choose a different one');
   if (!checkPassword(currentPassword)) return bad(res, 'Current password is wrong', 403);
   const cur = cfgAdmin() || {};
   const next = { ...cur, email: (email || ADMIN_EMAIL()).toLowerCase() };
@@ -638,7 +755,12 @@ router.get('/subadmins', (req, res) => {
   res.json({ success: true, subAdmins: list });
 });
 
-router.post('/subadmins', guardPerm('settings_manage'), (req, res) => {
+const PERMISSIONS = ['restaurants_view', 'restaurants_create', 'restaurants_edit', 'restaurants_delete', 'payments_view', 'payments_verify', 'payments_delete', 'coupons_view', 'coupons_manage', 'orders_view', 'settings_manage'];
+const cleanPerms = (p) => Object.fromEntries(PERMISSIONS.filter((k) => p && typeof p[k] === 'boolean').map((k) => [k, p[k]]));
+/** Staff who manage other staff can never hand out, or take over an account with, more access than they have themselves. */
+const beyond = (req, perms) => PERMISSIONS.some((k) => perms?.[k] === true && !can(req, k));
+
+router.post('/subadmins', (req, res) => {
   const { username, password, name, email, phone, permissions } = req.body || {};
   if (!username || username.trim().length < 3) return bad(res, 'Username must be at least 3 characters');
   if (!password || password.length < 6) return bad(res, 'Password must be at least 6 characters');
@@ -667,24 +789,27 @@ router.post('/subadmins', guardPerm('settings_manage'), (req, res) => {
       coupons_manage: true,
       orders_view: true,
       settings_manage: false,
-    }, permissions || {}),
+    }, cleanPerms(permissions)),
     createdAt: new Date().toISOString(),
     isActive: true,
   };
+  if (beyond(req, sub.permissions)) return bad(res, 'You cannot give more access than you have yourself', 403);
   subAdmins.push(sub);
   persistDb();
   recordActivity('subadmin', 'Sub-admin created', `Created sub-admin account ${sub.name} (${sub.username})`, { id: req.admin.id || 'superadmin', name: req.admin.name || req.admin.email, role: req.admin.role });
   res.json({ success: true, subAdmin: { id: sub.id, username: sub.username, name: sub.name, email: sub.email, permissions: sub.permissions, isActive: sub.isActive } });
 });
 
-router.patch('/subadmins/:id', guardPerm('settings_manage'), (req, res) => {
+router.patch('/subadmins/:id', (req, res) => {
   const sub = (inMemoryData.subAdmins || []).find((s) => s.id === req.params.id);
   if (!sub) return bad(res, 'Sub-admin not found', 404);
   const b = req.body || {};
+  if (sub.id === req.admin.id) return bad(res, 'Ask the main admin to change your own account', 403);
+  if (beyond(req, sub.permissions) || beyond(req, b.permissions)) return bad(res, 'You cannot manage someone with more access than you have yourself', 403);
   if (b.name) sub.name = b.name.trim();
   if (b.email !== undefined) sub.email = String(b.email).trim().toLowerCase();
   if (b.phone !== undefined) sub.phone = String(b.phone).trim();
-  if (b.permissions && typeof b.permissions === 'object') sub.permissions = Object.assign(sub.permissions || {}, b.permissions);
+  if (b.permissions && typeof b.permissions === 'object') sub.permissions = Object.assign(sub.permissions || {}, cleanPerms(b.permissions));
   if (typeof b.isActive === 'boolean') sub.isActive = b.isActive;
   if (b.password && b.password.length >= 6) {
     const hashObj = S.hashPassword(b.password);
@@ -696,7 +821,9 @@ router.patch('/subadmins/:id', guardPerm('settings_manage'), (req, res) => {
   res.json({ success: true, subAdmin: { id: sub.id, username: sub.username, name: sub.name, email: sub.email, permissions: sub.permissions, isActive: sub.isActive } });
 });
 
-router.delete('/subadmins/:id', guardPerm('settings_manage'), (req, res) => {
+router.delete('/subadmins/:id', (req, res) => {
+  const target = (inMemoryData.subAdmins || []).find((s) => s.id === req.params.id);
+  if (target && (target.id === req.admin.id || beyond(req, target.permissions))) return bad(res, 'You cannot remove this account', 403);
   const len = (inMemoryData.subAdmins || []).length;
   inMemoryData.subAdmins = (inMemoryData.subAdmins || []).filter((s) => s.id !== req.params.id);
   if (inMemoryData.subAdmins.length === len) return bad(res, 'Sub-admin not found', 404);

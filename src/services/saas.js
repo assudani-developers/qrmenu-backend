@@ -249,6 +249,9 @@ function defaultTables(maxTables) {
   return Array.from({ length: n }, (_, i) => `Table ${i + 1}`);
 }
 
+/** Orders from the direct link (home, WhatsApp, Instagram). Off until the owner switches them on. */
+const DIRECT_DEFAULTS = { pickup: false, delivery: false, deliveryFee: 0, freeDeliveryAbove: 0, minOrder: 0, deliveryArea: '' };
+
 function migrateRestaurant(r) {
   if (!r.subscription) {
     r.subscription = {
@@ -283,7 +286,8 @@ function migrateRestaurant(r) {
   r.social = { instagram: '', facebook: '', whatsapp: '', website: '', maps: '', ...(r.social || {}) };
   for (const k of ['address', 'openingHours', 'fssai', 'gstin', 'about']) r[k] = r[k] || '';
   r.prefs = { orderSound: true, receiptAnimation: true, autoAccept: false, ...(r.prefs || {}) };
-  r.store = { open: true, prepMinutes: 20, takeaway: true, wifiName: '', wifiPassword: '', ...(r.store || {}) };
+  r.store = { open: true, prepMinutes: 20, takeaway: true, wifiName: '', wifiPassword: '', ...DIRECT_DEFAULTS, ...(r.store || {}) };
+  r.guestbook = r.guestbook || {};
   r.categorySchedule = r.categorySchedule || {};
   r.serviceCalls = r.serviceCalls || [];
   r.reservations = r.reservations || [];
@@ -379,6 +383,7 @@ function publicLinks(r) {
   return {
     menuUrl: url,
     qrUrl: url,
+    orderUrl: `${url}?order=1`, // direct ordering: pickup / delivery, no table
     tableUrls: (r.tables || []).map((t) => ({ table: t, url: `${url}?t=${encodeURIComponent(t)}` })),
   };
 }

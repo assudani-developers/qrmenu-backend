@@ -11,6 +11,7 @@ const { idempotency } = require('../middleware/idempotency');
 const { orderLimiter, authLimiter } = require('../middleware/rateLimiter');
 const RT = require('../services/realtime');
 const ImageVault = require('../services/imageVault');
+const { phoneKey } = require('../services/crm');
 
 const uploadDir = path.join(__dirname, '../../uploads');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -18,6 +19,16 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 
 const router = express.Router();
 const bad = (res, msg, code = 400) => res.status(code).json({ success: false, message: msg });
 const resolve = (slug) => findRestaurantBySlug(slug) || findRestaurantByShortId(slug) || findRestaurantByShortId(String(slug).toUpperCase()) || null;
+
+/** What the direct order link offers right now (nothing when the plan has no ordering). */
+function directOptions(r, f) {
+  const on = !!f.ordering;
+  const st = r.store;
+  return {
+    pickup: on && !!st.pickup, delivery: on && !!st.delivery, deliveryFee: st.deliveryFee || 0,
+    freeDeliveryAbove: st.freeDeliveryAbove || 0, minOrder: st.minOrder || 0, deliveryArea: st.deliveryArea || '',
+  };
+}
 
 router.get('/menu/:slug', (req, res) => {
   const r = resolve(req.params.slug);
@@ -42,7 +53,7 @@ router.get('/menu/:slug', (req, res) => {
     id: r.id, name: r.name, tagline: r.tagline, slug: r.slug, shortId: r.shortId, city: r.city, phone: r.contactPhone || r.phone, theme, live, status: sub.status,
     cuisine: r.cuisine, address: r.address, openingHours: r.openingHours, about: r.about, fssai: r.fssai, template: tpl, brand,
     social: f0.socialLinks ? r.social : {},
-    store: { open: r.store.open !== false, prepMinutes: r.store.prepMinutes || 0, wifiName: r.store.wifiName || '', wifiPassword: r.store.wifiPassword || '', takeaway: false },
+    store: { open: r.store.open !== false, prepMinutes: r.store.prepMinutes || 0, wifiName: r.store.wifiName || '', wifiPassword: r.store.wifiPassword || '', takeaway: false, ...directOptions(r, f0) },
   };
   if (!live) return res.json({ success: true, restaurant: base, categories: [], items: [], features: {} });
 
@@ -60,13 +71,13 @@ router.get('/menu/:slug', (req, res) => {
       offerPrice: f.offers && i.offerPrice > 0 && i.offerPrice < i.price ? i.offerPrice : null,
       addons: f.addons ? i.addons || [] : [],
     })),
-    features: { ordering: !!f.ordering, removeBranding: !!f.removeBranding, reviewInterceptor: !!f.reviewInterceptor, serviceCalls: !!f.serviceCalls, reservations: !!f.reservations, takeaway: false },
+    features: { ordering: !!f.ordering, removeBranding: !!f.removeBranding, reviewInterceptor: !!f.reviewInterceptor, serviceCalls: !!f.serviceCalls, reservations: !!f.reservations, takeaway: base.store.pickup, delivery: base.store.delivery },
   });
 });
 
 /** Place an order. Prices come from the server menu — the client only says WHAT and HOW MANY. */
 router.post('/orders', orderLimiter, idempotency(), async (req, res) => {
-  const { slug, table, items, name, phone, notes, orderType = 'dine_in', guestId } = req.body || {};
+  const { slug, table, items, name, phone, notes, orderType = 'dine_in', guestId, address } = req.body || {};
   const r = resolve(String(slug || ''));
   if (!r) return bad(res, 'Restaurant not found', 404);
   if (!S.isMenuLive(r)) return bad(res, 'This restaurant is not taking orders right now', 403);
@@ -74,9 +85,17 @@ router.post('/orders', orderLimiter, idempotency(), async (req, res) => {
   if (r.store.open === false) return bad(res, 'The kitchen is not taking orders right now. Please ask the staff.', 409);
   if (!Array.isArray(items) || !items.length || items.length > 40) return bad(res, 'Add at least one dish');
   const feats = S.subscriptionState(r).features;
-  if (orderType === 'takeaway') return bad(res, 'This menu accepts dine-in table orders only', 403);
-  const takeaway = false;
-  const tableName = String(table || '').trim();
+  if (!['dine_in', 'takeaway', 'delivery'].includes(orderType)) return bad(res, 'Unknown order type');
+  const direct = orderType !== 'dine_in';
+  if (orderType === 'takeaway' && !r.store.pickup) return bad(res, 'This restaurant does not take pickup orders', 403);
+  if (orderType === 'delivery' && !r.store.delivery) return bad(res, 'This restaurant does not deliver', 403);
+  const guestName = String(name || '').trim().slice(0, 60);
+  const guestAddress = orderType === 'delivery' ? String(address || '').trim().slice(0, 240) : '';
+  // nobody is sitting at a table, so the restaurant needs a way to reach the guest
+  if (direct && !guestName) return bad(res, 'Please add your name');
+  if (direct && !phoneKey(phone)) return bad(res, 'Please add a valid 10-digit mobile number');
+  if (orderType === 'delivery' && guestAddress.length < 8) return bad(res, 'Please add your full delivery address');
+  const tableName = orderType === 'delivery' ? 'Delivery' : orderType === 'takeaway' ? 'Takeaway' : String(table || '').trim();
   if (!tableName) return bad(res, 'Please choose or enter your table number');
   if (tableName.length > 30) return bad(res, 'Table name must be under 30 characters');
 
@@ -98,16 +117,20 @@ router.post('/orders', orderLimiter, idempotency(), async (req, res) => {
     }
     lines.push({ dishId: d.id, name: v ? `${d.name} (${v.name})` : d.name, qty, price: S.effectivePrice(r, d, v), modifiers: mods, addons: mods.map((m) => m.name), notes: it.note ? String(it.note).slice(0, 120) : null });
   }
-  const billing = calculateOrderBill({ items: lines, taxRatePercent: r.taxPercent || 0, discountPercent: 0 });
+  let billing = calculateOrderBill({ items: lines, taxRatePercent: r.taxPercent || 0, discountPercent: 0 });
+  if (direct && r.store.minOrder > 0 && billing.itemsSubtotal < r.store.minOrder) return bad(res, `Minimum order is ₹${r.store.minOrder}`);
+  if (orderType === 'delivery' && r.store.deliveryFee > 0 && !(r.store.freeDeliveryAbove > 0 && billing.itemsSubtotal >= r.store.freeDeliveryAbove)) {
+    billing = calculateOrderBill({ items: lines, taxRatePercent: r.taxPercent || 0, discountPercent: 0, deliveryFee: r.store.deliveryFee });
+  }
 
   const order = await withTableLock(`${r.id}_${tableName}`, async () => {
     r.orderSeq = (r.orderSeq || 0) + 1;
     const o = {
       id: `${r.shortId}-${r.orderSeq}`, token: r.orderSeq, trackKey: crypto.randomBytes(4).toString('hex'), restaurantId: r.id,
       guestId: String(guestId || '').slice(0, 80),
-      tableNumber: tableName, customer: { name: String(name || '').trim().slice(0, 60) || 'Guest', phone: String(phone || '').trim().slice(0, 15) },
+      tableNumber: tableName, customer: { name: guestName || 'Guest', phone: String(phone || '').trim().slice(0, 15), ...(guestAddress ? { address: guestAddress } : {}) },
       status: 'pending', items: lines, billing, totalAmount: billing.grandTotal, customerNotes: notes ? String(notes).slice(0, 200) : null,
-      orderType: 'dine_in', payment: { status: 'unpaid', method: null }, etaMinutes: r.store.prepMinutes || null,
+      orderType, payment: { status: 'unpaid', method: null }, etaMinutes: r.store.prepMinutes || null,
       source: 'customer', createdAt: new Date().toISOString(),
     };
     inMemoryData.orders.unshift(o);
@@ -161,6 +184,9 @@ router.get('/orders/:id/track', (req, res) => {
       payment: o.payment || { status: 'unpaid', method: null },
       restaurantName: r?.name || '',
       restaurantAddress: r?.address || '',
+      restaurantPhone: r?.contactPhone || r?.phone || '',
+      upiId: r?.upiId || '',
+      deliveryAddress: o.customer?.address || '',
       gstin: r?.gstin || '',
       createdAt: o.createdAt,
       items: o.items.map((i) => ({ name: i.name, qty: i.qty, price: i.price, addons: i.addons || [] })),
@@ -183,6 +209,7 @@ router.get('/orders/guest/:guestId', (req, res) => {
       trackKey: o.trackKey,
       status: o.status,
       tableNumber: o.tableNumber,
+      orderType: o.orderType || 'dine_in',
       totalAmount: o.totalAmount,
       payment: o.payment || { status: 'unpaid', method: null },
       createdAt: o.createdAt,

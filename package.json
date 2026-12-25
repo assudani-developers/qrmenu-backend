@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "DB_FILE=$(mktemp -d)/db.json FREE_MODE=0 node --test test/advanced.test.js test/flow.test.js test/saas_grace_and_email.test.js test/security_and_stress.test.js && node --test test/free_mode.test.js"
+    "test": "DB_FILE=$(mktemp -d)/db.json FREE_MODE=0 node --test test/advanced.test.js test/flow.test.js test/saas_grace_and_email.test.js test/security_and_stress.test.js && node --test test/free_mode.test.js test/direct_crm.test.js test/admin_security.test.js"
   },
   "keywords": [],
   "author": "",

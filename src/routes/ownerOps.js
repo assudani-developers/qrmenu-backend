@@ -7,8 +7,11 @@ const express = require('express');
 const { inMemoryData, persistDb } = require('../db');
 const S = require('../services/saas');
 const RT = require('../services/realtime');
+const CRM = require('../services/crm');
 
 const router = express.Router();
+/** CSV cell. Guests type their own names, so a leading = + - @ is neutralised (Excel would run it as a formula). */
+const esc = (v) => `"${(typeof v === 'string' ? v.replace(/^([=+\-@\t\r])/, "'$1") : String(v ?? '')).replace(/"/g, '""')}"`;
 const bad = (res, msg, code = 400) => res.status(code).json({ success: false, message: msg });
 const feat = (req) => S.subscriptionState(req.rest).features;
 const mine = (req) => inMemoryData.orders.filter((o) => o.restaurantId === req.rest.id);
@@ -23,10 +26,19 @@ router.patch('/store', (req, res) => {
     if (!(n >= 0 && n <= 180)) return bad(res, 'Prep time should be 0 to 180 minutes');
     r.store.prepMinutes = n;
   }
-  if (typeof b.takeaway === 'boolean') {
-    if (b.takeaway) return bad(res, 'Takeaway orders are not available yet');
-    r.store.takeaway = b.takeaway;
+  // direct order link: pickup / delivery and its charges
+  for (const k of ['pickup', 'delivery']) {
+    if (typeof b[k] !== 'boolean') continue;
+    if (b[k] && !feat(req).ordering) return S.planBlocked(res, 'ordering');
+    r.store[k] = b[k];
   }
+  for (const [k, label] of [['deliveryFee', 'Delivery charge'], ['freeDeliveryAbove', 'Free delivery amount'], ['minOrder', 'Minimum order']]) {
+    if (b[k] === undefined) continue;
+    const n = Number(b[k]);
+    if (!(n >= 0 && n <= 100000)) return bad(res, `${label} should be 0 or more`);
+    r.store[k] = Math.round(n);
+  }
+  if (typeof b.deliveryArea === 'string') r.store.deliveryArea = b.deliveryArea.trim().slice(0, 140);
   for (const k of ['wifiName', 'wifiPassword']) if (typeof b[k] === 'string') r.store[k] = b[k].trim().slice(0, 64);
   persistDb();
   RT.menuUpdated(r);
@@ -104,33 +116,10 @@ router.put('/menu/schedule', (req, res) => {
 });
 
 /* ---------- customers (CRM) ---------- */
-function customers(req) {
-  const map = new Map();
-  for (const o of mine(req)) {
-    const phone = String(o.customer?.phone || '').replace(/\D/g, '').slice(-10);
-    if (phone.length < 10 || o.status === 'cancelled') continue;
-    const c = map.get(phone) || { phone, name: o.customer.name || 'Guest', visits: 0, spend: 0, firstAt: o.createdAt, lastAt: o.createdAt, favourites: {} };
-    c.visits += 1;
-    c.spend += o.totalAmount || 0;
-    if (o.customer.name && o.customer.name !== 'Guest') c.name = o.customer.name;
-    if (o.createdAt < c.firstAt) c.firstAt = o.createdAt;
-    if (o.createdAt > c.lastAt) c.lastAt = o.createdAt;
-    for (const l of o.items) c.favourites[l.name] = (c.favourites[l.name] || 0) + l.qty;
-    map.set(phone, c);
-  }
-  return [...map.values()]
-    .map((c) => ({ ...c, spend: Math.round(c.spend), favourite: Object.entries(c.favourites).sort((a, b) => b[1] - a[1])[0]?.[0] || '', favourites: undefined }))
-    .sort((a, b) => (b.lastAt > a.lastAt ? 1 : -1));
-}
-router.get('/customers', (req, res) => {
-  if (!feat(req).customers) return S.planBlocked(res, 'customers', 'Your customer list is on Growth and Ultra');
-  const list = customers(req);
-  res.json({ success: true, customers: list, total: list.length, repeat: list.filter((c) => c.visits > 1).length });
-});
 router.get('/customers.csv', (req, res) => {
   if (!feat(req).customers) return S.planBlocked(res, 'customers');
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Name', 'Phone', 'Visits', 'Total spend', 'Favourite dish', 'First visit', 'Last visit'], ...customers(req).map((c) => [c.name, c.phone, c.visits, c.spend, c.favourite, c.firstAt.slice(0, 10), c.lastAt.slice(0, 10)])];
+  
+  const rows = [['Name', 'Phone', 'Visits', 'Total spend', 'Favourite dish', 'First visit', 'Last visit', 'Tags', 'Birthday (MM-DD)', 'Address'], ...CRM.list(req.rest).map((c) => [c.name, c.phone, c.visits, c.spend, c.favourite, (c.firstAt || '').slice(0, 10), (c.lastAt || '').slice(0, 10), c.tags.join('; '), c.birthday, c.address])];
   res.setHeader('content-type', 'text/csv; charset=utf-8');
   res.send(rows.map((r) => r.map(esc).join(',')).join('\n'));
 });
@@ -150,7 +139,7 @@ router.get('/reports', (req, res) => {
   const hours = Array.from({ length: 24 }, () => 0);
   const dishes = {};
   const pay = { cash: 0, upi: 0, card: 0, unpaid: 0 };
-  const types = { dine_in: 0, takeaway: 0 };
+  const types = { dine_in: 0, takeaway: 0, delivery: 0 };
   for (const o of done) {
     const d = daily[istDay(o.createdAt)];
     if (d) { d.revenue += o.totalAmount || 0; d.orders += 1; }
@@ -163,7 +152,7 @@ router.get('/reports', (req, res) => {
     }
     const p = o.payment?.status === 'paid' ? o.payment.method : 'unpaid';
     pay[p] = (pay[p] || 0) + (o.totalAmount || 0);
-    types[o.orderType === 'takeaway' ? 'takeaway' : 'dine_in'] += 1;
+    types[types[o.orderType] === undefined ? 'dine_in' : o.orderType] += 1;
   }
   const peak = hours.indexOf(Math.max(...hours));
   res.json({
@@ -186,7 +175,7 @@ router.get('/reports.csv', (req, res) => {
   if (!feat(req).analytics) return S.planBlocked(res, 'analytics');
   const days = Math.max(1, Math.min(90, parseInt(req.query.days, 10) || 30));
   const since = Date.now() - days * S.DAY;
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  
   const rows = [['Order', 'Token', 'Date', 'Type', 'Table', 'Customer', 'Phone', 'Items', 'Total', 'Status', 'Payment']];
   for (const o of mine(req).filter((x) => new Date(x.createdAt).getTime() >= since)) {
     rows.push([o.id, o.token, new Date(o.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }), o.orderType || 'dine_in', o.tableNumber, o.customer?.name, o.customer?.phone, o.items.map((l) => `${l.qty}x ${l.name}`).join('; '), o.totalAmount, o.status, o.payment?.status === 'paid' ? o.payment.method : 'unpaid']);
